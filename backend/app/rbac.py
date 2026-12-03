@@ -120,6 +120,14 @@ def user_can(user: User, code: str) -> bool:
     return code in user_permissions(user)
 
 
+def user_is_admin(user: User) -> bool:
+    """True only for the built-in admin role (system slug=admin)."""
+    role = getattr(user, "access_role", None)
+    if role is not None:
+        return bool(role.is_system and role.slug == Role.ADMIN.value)
+    return user.role == Role.ADMIN.value
+
+
 def role_all_channels(user: User) -> bool:
     role = getattr(user, "access_role", None)
     if role is not None:

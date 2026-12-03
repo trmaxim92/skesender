@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onMounted, ref, watch } from 'vue'
 import { buildKbToc, hydrateKbImages, type KbTocItem } from '@/utils/knowledgeUi'
+import { sanitizeKbHtml } from '@/utils/sanitizeHtml'
 
 const props = defineProps<{
   html: string
@@ -16,7 +17,7 @@ async function render() {
   await nextTick()
   const el = root.value
   if (!el) return
-  el.innerHTML = props.html || '<p>Пустая статья</p>'
+  el.innerHTML = sanitizeKbHtml(props.html) || '<p>Пустая статья</p>'
   const toc = buildKbToc(el)
   emit('toc', toc)
   await hydrateKbImages(el)

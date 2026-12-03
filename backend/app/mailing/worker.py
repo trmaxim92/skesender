@@ -49,6 +49,10 @@ class MailingWorker:
         self._rr_index: dict[int, int] = {}
         # channel_id → monotonic deadline (FloodWait / temporary)
         self._channel_backoff_until: dict[int, float] = {}
+        # Round-robin cursor over RUNNING campaigns so one big campaign cannot starve others.
+        self._campaign_cursor: int = 0
+        # media_path → (mtime, bytes) so large files are read once, off the event loop.
+        self._media_cache: dict[str, tuple[float, bytes | None]] = {}
 
     def start(self) -> None:
         if self._task and not self._task.done():
@@ -58,19 +62,51 @@ class MailingWorker:
         logger.info("Mailing worker started")
 
     async def recover_stale_sending(self) -> int:
-        """Return stuck SENDING rows to PENDING after crash/restart."""
+        """Return stuck SENDING rows to PENDING after crash/restart.
+
+        Bounded by ``_MAX_ATTEMPTS``: rows that already exhausted retries are
+        failed instead of being sent again (avoids duplicate delivery loops).
+        """
+        now = utcnow()
+        returned = 0
         async with SessionLocal() as session:
+            pending_cond = or_(
+                MailingRecipient.attempts.is_(None),
+                MailingRecipient.attempts < _MAX_ATTEMPTS,
+            )
             result = await session.execute(
                 update(MailingRecipient)
-                .where(MailingRecipient.status == MailingRecipientStatus.SENDING.value)
-                .values(status=MailingRecipientStatus.PENDING.value)
+                .where(
+                    MailingRecipient.status == MailingRecipientStatus.SENDING.value,
+                    pending_cond,
+                )
+                .values(
+                    status=MailingRecipientStatus.PENDING.value,
+                    next_attempt_at=now,
+                    error="Отправка прервана перезапуском — повтор",
+                )
                 .returning(MailingRecipient.id)
             )
-            ids = list(result.scalars().all())
+            returned = len(result.scalars().all())
+            result = await session.execute(
+                update(MailingRecipient)
+                .where(
+                    MailingRecipient.status == MailingRecipientStatus.SENDING.value,
+                    ~pending_cond,
+                )
+                .values(
+                    status=MailingRecipientStatus.FAILED.value,
+                    error="Отправка прервана перезапуском (лимит попыток)",
+                )
+                .returning(MailingRecipient.id)
+            )
+            failed = len(result.scalars().all())
             await session.commit()
-            if ids:
-                logger.warning("Recovered %s stale mailing recipients from SENDING", len(ids))
-            return len(ids)
+        if returned or failed:
+            logger.warning(
+                "Recovered stale mailing recipients: requeued=%s failed=%s", returned, failed
+            )
+        return returned
 
     async def stop(self) -> None:
         self._stop.set()
@@ -152,8 +188,11 @@ class MailingWorker:
             )
         if not campaign_ids:
             return False
-        for campaign_id in campaign_ids:
-            if await self._process_one(campaign_id):
+        start = self._campaign_cursor % len(campaign_ids)
+        for offset in range(len(campaign_ids)):
+            index = (start + offset) % len(campaign_ids)
+            if await self._process_one(campaign_ids[index]):
+                self._campaign_cursor = index + 1
                 return True
         return False
 
@@ -382,7 +421,7 @@ class MailingWorker:
                 return False
 
             template = campaign.template
-            media_bytes = self._load_media(template)
+            media_bytes = await self._load_media(template)
             body = render_mailing_body(template.body or "", recipient) if template else ""
             template_ns = SimpleNamespace(
                 body=body,
@@ -463,12 +502,26 @@ class MailingWorker:
             recipient.next_attempt_at = None
             await session.commit()
 
-        result = await send_mailing(
-            channel_ns,  # type: ignore[arg-type]
-            peer=peer_snapshot,
-            template=template_ns,  # type: ignore[arg-type]
-            media_bytes=media_bytes,
-        )
+        try:
+            result = await send_mailing(
+                channel_ns,  # type: ignore[arg-type]
+                peer=peer_snapshot,
+                template=template_ns,  # type: ignore[arg-type]
+                media_bytes=media_bytes,
+            )
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            # Never leave the recipient stuck in SENDING: the campaign would stop
+            # until restart and the message could be re-sent to the client.
+            logger.exception("Mailing send crashed recipient=%s", recipient_id)
+            async with SessionLocal() as session:
+                stuck = await session.get(MailingRecipient, recipient_id)
+                if stuck is not None and stuck.status == MailingRecipientStatus.SENDING.value:
+                    stuck.status = MailingRecipientStatus.FAILED.value
+                    stuck.error = f"Внутренняя ошибка отправки: {exc}"[:2000]
+                    await session.commit()
+            return True
 
         async with SessionLocal() as session:
             campaign = (
@@ -476,6 +529,7 @@ class MailingWorker:
                     select(MailingCampaign)
                     .options(selectinload(MailingCampaign.channels))
                     .where(MailingCampaign.id == campaign_id)
+                    .with_for_update()
                 )
             ).scalar_one_or_none()
             recipient = await session.get(MailingRecipient, recipient_id)
@@ -565,6 +619,18 @@ class MailingWorker:
         """Return True if error was handled (recipient left pending / skipped) and committed."""
         cid = channel.id if channel is not None else channel_id
         if cid is None:
+            return False
+
+        if (
+            classified.kind
+            in {
+                MailingErrorKind.FLOOD_WAIT,
+                MailingErrorKind.SLOW_MODE,
+                MailingErrorKind.PEER_FLOOD,
+            }
+            and int(recipient.attempts or 0) >= _MAX_ATTEMPTS
+        ):
+            # Temporary errors must not retry forever: let the caller fail it.
             return False
 
         if classified.kind == MailingErrorKind.FLOOD_WAIT:
@@ -660,16 +726,27 @@ class MailingWorker:
                 return channel
         return None
 
-    def _load_media(self, template: MailingTemplate | None) -> bytes | None:
+    async def _load_media(self, template: MailingTemplate | None) -> bytes | None:
         if not template or not template.media_path:
             return None
         try:
             path = absolute_path(template.media_path)
-            if path.exists():
-                return path.read_bytes()
+        except Exception:
+            logger.exception("Invalid mailing media path %s", template.media_path)
+            return None
+        if not path.exists():
+            return None
+        try:
+            mtime = path.stat().st_mtime
+            cached = self._media_cache.get(template.media_path)
+            if cached is not None and cached[0] == mtime:
+                return cached[1]
+            data = await asyncio.to_thread(path.read_bytes)
+            self._media_cache[template.media_path] = (mtime, data)
+            return data
         except Exception:
             logger.exception("Failed to load mailing media %s", template.media_path)
-        return None
+            return None
 
 
 worker = MailingWorker()

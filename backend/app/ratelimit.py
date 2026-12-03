@@ -25,6 +25,13 @@ class SlidingWindowLimiter:
         now = time.monotonic()
         cutoff = now - window_sec
         with self._lock:
+            if len(self._hits) > 4096:
+                # Drop buckets nobody touched for an hour (memory bound).
+                stale_after = now - 3600
+                for stale_key in [
+                    k for k, b in self._hits.items() if not b or b[-1] < stale_after
+                ]:
+                    del self._hits[stale_key]
             bucket = self._hits[key]
             while bucket and bucket[0] < cutoff:
                 bucket.popleft()
@@ -68,9 +75,19 @@ limiter = RateLimiter()
 
 
 def client_ip(request: Request) -> str:
+    """Client IP behind nginx.
+
+    X-Forwarded-For is client-controlled on the left and gets the real peer
+    appended by nginx, so trust X-Real-IP first and the *last* XFF hop.
+    """
+    real = (request.headers.get("x-real-ip") or "").strip()
+    if real:
+        return real
     forwarded = request.headers.get("x-forwarded-for")
     if forwarded:
-        return forwarded.split(",")[0].strip() or "unknown"
+        parts = [p.strip() for p in forwarded.split(",") if p.strip()]
+        if parts:
+            return parts[-1]
     if request.client and request.client.host:
         return request.client.host
     return "unknown"

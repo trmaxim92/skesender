@@ -4,16 +4,29 @@ from __future__ import annotations
 
 import random
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.models import MailingCampaign, MailingRecipient, MailingRecipientStatus
 
 
 def jittered_delay(delay_sec: int, *, lo: float = 0.7, hi: float = 1.4) -> float:
     base = max(1, int(delay_sec or 5))
     return max(1.0, base * random.uniform(lo, hi))
+
+
+def _local_hour(now: datetime) -> int:
+    """Quiet hours are configured in the park's local timezone, not UTC."""
+    tz_name = (get_settings().mailing_timezone or "UTC").strip()
+    try:
+        tz = ZoneInfo(tz_name)
+    except ZoneInfoNotFoundError:
+        tz = timezone.utc
+    aware = now if now.tzinfo else now.replace(tzinfo=timezone.utc)
+    return aware.astimezone(tz).hour
 
 
 def in_quiet_hours(
@@ -25,7 +38,7 @@ def in_quiet_hours(
         return False
     start = int(quiet_start_hour) % 24
     end = int(quiet_end_hour) % 24
-    hour = now.astimezone(timezone.utc).hour if now.tzinfo else now.hour
+    hour = _local_hour(now)
     if start == end:
         return False
     if start < end:

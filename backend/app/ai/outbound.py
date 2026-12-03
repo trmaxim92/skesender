@@ -66,7 +66,6 @@ async def send_ai_text(
     db.add(msg)
     await db.flush()
     msg_id = msg.id
-    await db.commit()
 
     adapter = get_adapter(channel.transport)
 
@@ -78,6 +77,9 @@ async def send_ai_text(
             reply_to_external_id=reply_external_id,
         )
 
+    # Persist SENT only after the provider accepted the message: committing
+    # beforehand made CRM show "sent" for failed sends and could duplicate
+    # auto-replies on worker restart.
     try:
         send_result = await _send()
     except Exception as exc:

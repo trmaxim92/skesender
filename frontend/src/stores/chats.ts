@@ -504,18 +504,64 @@ export const useChatsStore = defineStore('chats', () => {
     }
   }
 
+  let connectedOnce = false
+
   function connectRealtime() {
     if (socket) return
     socket = new ChatsSocket({
       onEvent: applySocketEvent,
       onStatus: (status) => {
         wsStatus.value = status
+        if (status === 'open') {
+          if (connectedOnce) {
+            // Messages received while the socket was down are not replayed —
+            // merge the newest page and refresh the list.
+            void resyncAfterReconnect()
+          }
+          connectedOnce = true
+        }
       },
       onAuthFailure: () => {
         window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT))
       },
     })
     socket.connect()
+  }
+
+  async function resyncAfterReconnect() {
+    const dialogId = activeDialogId.value
+    await fetchDialogs({ reloadMessages: false })
+    if (!dialogId || activeDialogId.value !== dialogId) return
+    await mergeNewestMessages(dialogId)
+    void fetchUnreadSummary()
+  }
+
+  /** Polling fallback: refresh list + merge newest messages without losing history. */
+  async function pollRefresh() {
+    const dialogId = activeDialogId.value
+    await fetchDialogs({ reloadMessages: false })
+    if (dialogId && activeDialogId.value === dialogId) {
+      await mergeNewestMessages(dialogId)
+    }
+    void fetchUnreadSummary()
+  }
+
+  async function mergeNewestMessages(dialogId: string) {
+    try {
+      const page = await listMessagesRequest(Number(dialogId), {
+        limit: 50,
+        appealId: resolveAppealIdForDialog(dialogId, viewingAppealId.value),
+      })
+      if (activeDialogId.value !== dialogId) return
+      const byId = new Map(messages.value.map((m) => [m.id, m]))
+      for (const m of page.items.map(mapMessage)) byId.set(m.id, m)
+      messages.value = Array.from(byId.values()).sort((a, b) => {
+        if (a.at === b.at) return Number(a.id) - Number(b.id)
+        return a.at < b.at ? -1 : 1
+      })
+    } catch {
+      // Non-fatal: next action or polling will refresh.
+    }
   }
 
   function disconnectRealtime() {
@@ -1314,6 +1360,7 @@ export const useChatsStore = defineStore('chats', () => {
     activeMessages,
     connectRealtime,
     disconnectRealtime,
+    pollRefresh,
     fetchOperators,
     fetchDialogs,
     loadMoreDialogs,

@@ -771,6 +771,8 @@ class MailingCampaignCreateRequest(BaseModel):
 class WidgetSessionRequest(BaseModel):
     public_key: str = Field(min_length=8, max_length=128)
     visitor_id: str | None = Field(default=None, max_length=64)
+    # Server-issued proof of ownership for visitor_id (prevents session hijack).
+    visitor_secret: str | None = Field(default=None, max_length=128)
     contact_name: str | None = Field(default=None, max_length=255)
     contact_phone: str | None = Field(default=None, max_length=64)
 
@@ -778,6 +780,7 @@ class WidgetSessionRequest(BaseModel):
 class WidgetSessionOut(BaseModel):
     visitor_token: str
     visitor_id: str
+    visitor_secret: str
     dialog_id: int
     channel_name: str
     channel_online: bool

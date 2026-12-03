@@ -10,6 +10,8 @@ logger = logging.getLogger(__name__)
 
 # Wait for a short burst of client messages (привет + вопрос) then answer the latest.
 _DEBOUNCE_SEC = 1.4
+# Parallel LLM calls (different dialogs only; one dialog is always serialized).
+_MAX_CONCURRENCY = 4
 
 
 class AiWorker:
@@ -18,8 +20,14 @@ class AiWorker:
         self._debounce_tasks: dict[int, asyncio.Task] = {}
         self._wakeup = asyncio.Event()
         self._task: asyncio.Task | None = None
-        self._seen: set[int] = set()
+        self._seen: dict[int, None] = {}
         self._inflight: set[int] = set()  # dialog ids currently processing
+        self._sem = asyncio.Semaphore(_MAX_CONCURRENCY)
+
+    @property
+    def is_running(self) -> bool:
+        """The worker only runs on the leader process (multi-worker mode)."""
+        return self._task is not None and not self._task.done()
 
     def start(self) -> None:
         if self._task and not self._task.done():
@@ -42,11 +50,14 @@ class AiWorker:
         logger.info("AI worker stopped")
 
     def enqueue(self, dialog_id: int, message_id: int) -> None:
+        if not self.is_running:
+            # Not the leader — inbound AI work is delivered to the leader via Redis.
+            return
         if message_id in self._seen:
             return
-        self._seen.add(message_id)
-        if len(self._seen) > 5000:
-            self._seen = set(list(self._seen)[-2500:])
+        self._seen[message_id] = None
+        while len(self._seen) > 5000:
+            self._seen.pop(next(iter(self._seen)))
         self._latest[dialog_id] = message_id
         # Restart debounce timer for this dialog.
         prev = self._debounce_tasks.get(dialog_id)
@@ -77,21 +88,32 @@ class AiWorker:
                     self._wakeup.clear()
                     await self._wakeup.wait()
                     continue
+                tasks = []
                 for dialog_id in ready:
                     message_id = self._latest.pop(dialog_id, None)
                     self._debounce_tasks.pop(dialog_id, None)
                     if message_id is None:
                         continue
                     self._inflight.add(dialog_id)
-                    try:
-                        await self._handle(dialog_id, message_id)
-                    finally:
-                        self._inflight.discard(dialog_id)
+                    tasks.append(self._process(dialog_id, message_id))
+                if tasks:
+                    await asyncio.gather(*tasks)
             except asyncio.CancelledError:
                 raise
             except Exception:
                 logger.exception("AI worker loop error")
                 await asyncio.sleep(1.0)
+
+    async def _process(self, dialog_id: int, message_id: int) -> None:
+        try:
+            async with self._sem:
+                await self._handle(dialog_id, message_id)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception("AI handle failed dialog=%s message=%s", dialog_id, message_id)
+        finally:
+            self._inflight.discard(dialog_id)
 
     async def _handle(self, dialog_id: int, message_id: int) -> None:
         from app.ai.pipeline import process_inbound_message

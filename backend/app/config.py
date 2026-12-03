@@ -43,7 +43,8 @@ class Settings(BaseSettings):
     seed_max_bot_token: str = ""
     max_api_base: str = "https://platform-api2.max.ru"
     # Max API (platform-api2) подписан УЦ Минцифры — нужен CA в bundle (см. max_ssl / certs/)
-    max_api_verify_ssl: bool = False
+    # Secure by default; set false explicitly for local debugging only.
+    max_api_verify_ssl: bool = True
     # Optional override path to CA PEM; empty = auto (certs/ + certifi or system store)
     max_api_ca_bundle: str = ""
     max_personal_data_dir: str = str(BACKEND_DIR / "data" / "max_personal")
@@ -67,6 +68,8 @@ class Settings(BaseSettings):
     fleet_api_key: str = ""
     fleet_park_id: str = ""
     fleet_sync_interval_sec: int = 3600
+    # IANA timezone used for mailing quiet hours (operators set local hours).
+    mailing_timezone: str = "Europe/Moscow"
     # Comma-separated Fleet work_status filter (empty = all, including fired)
     fleet_work_statuses: str = "working,not_working"
     # Legacy unused: GigaChat/AI runtime settings live in ai_global_settings (UI module).

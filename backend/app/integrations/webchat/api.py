@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import json
 import logging
 import re
@@ -41,6 +43,24 @@ router = APIRouter(prefix="/widget", tags=["widget"])
 
 _VISITOR_ID_RE = re.compile(r"^[a-zA-Z0-9_-]{8,64}$")
 WIDGET_TOKEN_TYPE = "webchat_visitor"
+
+
+def _visitor_secret(channel_id: int, visitor_id: str) -> str:
+    """Stateless HMAC proof that visitor_id belongs to this visitor."""
+    key = hmac.new(
+        get_settings().secret_key.encode("utf-8"),
+        b"webchat-visitor-secret",
+        hashlib.sha256,
+    ).digest()
+    return hmac.new(
+        key, f"{channel_id}:{visitor_id}".encode("utf-8"), hashlib.sha256
+    ).hexdigest()
+
+
+def _visitor_secret_valid(channel_id: int, visitor_id: str, provided: str | None) -> bool:
+    if not provided:
+        return False
+    return hmac.compare_digest(_visitor_secret(channel_id, visitor_id), provided.strip())
 
 
 def _create_visitor_token(*, channel_id: int, dialog_id: int, visitor_id: str) -> str:
@@ -164,7 +184,11 @@ async def create_widget_session(
     if visitor_id:
         if not _VISITOR_ID_RE.match(visitor_id):
             raise HTTPException(status_code=400, detail="Некорректный visitor_id")
-    else:
+        # A visitor_id without a valid server-issued secret must not attach to
+        # an existing dialog — otherwise anyone could read someone else's chat.
+        if not _visitor_secret_valid(channel.id, visitor_id, body.visitor_secret):
+            visitor_id = ""
+    if not visitor_id:
         visitor_id = f"v_{secrets.token_urlsafe(12)}"
 
     contact_name = (body.contact_name or "").strip() or "Посетитель сайта"
@@ -192,6 +216,7 @@ async def create_widget_session(
     return WidgetSessionOut(
         visitor_token=token,
         visitor_id=visitor_id,
+        visitor_secret=_visitor_secret(channel.id, visitor_id),
         dialog_id=dialog.id,
         channel_name=channel.name,
         channel_online=channel.status == ChannelStatus.ONLINE.value,

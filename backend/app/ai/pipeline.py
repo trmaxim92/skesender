@@ -26,6 +26,7 @@ from app.models import (
     Department,
     Dialog,
     MessageDirection,
+    MessageStatus,
 )
 
 logger = logging.getLogger(__name__)
@@ -649,6 +650,25 @@ async def process_inbound_message(
     if can_auto:
         auto_count = await _count_auto_replies(session, dialog_id)
         if auto_count >= int(profile.max_auto_replies_per_dialog or 10):
+            can_auto = False
+    if can_auto:
+        # Idempotency: an AI reply already exists for this inbound message
+        # (e.g. crash after send, then retry) — never auto-reply twice.
+        already = await session.scalar(
+            select(ChatMessage.id)
+            .where(
+                ChatMessage.reply_to_message_id == message_id,
+                ChatMessage.is_ai.is_(True),
+                ChatMessage.status != MessageStatus.FAILED.value,
+            )
+            .limit(1)
+        )
+        if already is not None:
+            logger.info(
+                "AI skip auto-send: reply already exists dialog=%s msg=%s",
+                dialog_id,
+                message_id,
+            )
             can_auto = False
     logger.info(
         "AI decide dialog=%s msg=%s intent=%s conf=%s needs_human=%s has_rag=%s "

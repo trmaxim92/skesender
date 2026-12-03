@@ -23,6 +23,7 @@
   })()
 
   var STORAGE_VISITOR = 'skysender_wc_vid_' + publicKey
+  var STORAGE_SECRET = 'skysender_wc_secret_' + publicKey
   var STORAGE_TOKEN = 'skysender_wc_tok_' + publicKey
   var STORAGE_PROFILE = 'skysender_wc_profile_' + publicKey
 
@@ -44,6 +45,7 @@
     online: true,
     channelName: 'Поддержка',
     visitorId: localStorage.getItem(STORAGE_VISITOR) || '',
+    visitorSecret: localStorage.getItem(STORAGE_SECRET) || '',
     token: localStorage.getItem(STORAGE_TOKEN) || '',
     dialogId: null,
     messages: [],
@@ -123,16 +125,19 @@
       body: {
         public_key: publicKey,
         visitor_id: state.visitorId || null,
+        visitor_secret: state.visitorSecret || null,
         contact_name: profile.name,
         contact_phone: profile.phone,
       },
     }).then(function (data) {
       state.token = data.visitor_token
       state.visitorId = data.visitor_id
+      state.visitorSecret = data.visitor_secret || ''
       state.dialogId = data.dialog_id
       state.channelName = data.channel_name || 'Поддержка'
       state.online = !!data.channel_online
       localStorage.setItem(STORAGE_VISITOR, state.visitorId)
+      localStorage.setItem(STORAGE_SECRET, state.visitorSecret)
       localStorage.setItem(STORAGE_TOKEN, state.token)
       titleEl.textContent = state.channelName
       setOfflineUI(!state.online)

@@ -27,23 +27,63 @@ export function emitAuthExpired() {
   window.dispatchEvent(new CustomEvent(AUTH_EXPIRED_EVENT))
 }
 
+let refreshPromise: Promise<boolean> | null = null
+
+/** Refresh the JWT once for all parallel 401s (single in-flight request). */
+function refreshToken(): Promise<boolean> {
+  if (!refreshPromise) {
+    refreshPromise = (async () => {
+      const token = getToken()
+      if (!token) return false
+      try {
+        const res = await fetch(`${API_BASE}/api/auth/refresh`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+        })
+        if (!res.ok) return false
+        const data = (await res.json()) as { access_token?: string }
+        if (!data?.access_token) return false
+        setToken(data.access_token)
+        return true
+      } catch {
+        return false
+      } finally {
+        refreshPromise = null
+      }
+    })()
+  }
+  return refreshPromise
+}
+
 export async function api<T>(
   path: string,
   options: RequestInit & { json?: unknown; auth?: boolean } = {},
 ): Promise<T> {
   const { json, auth = true, headers: initHeaders, ...rest } = options
-  const headers = new Headers(initHeaders)
-  if (json !== undefined) headers.set('Content-Type', 'application/json')
-  if (auth) {
-    const token = getToken()
-    if (token) headers.set('Authorization', `Bearer ${token}`)
+
+  const send = (): Promise<Response> => {
+    const headers = new Headers(initHeaders)
+    if (json !== undefined) headers.set('Content-Type', 'application/json')
+    if (auth) {
+      const token = getToken()
+      if (token) headers.set('Authorization', `Bearer ${token}`)
+    }
+    return fetch(`${API_BASE}${path}`, {
+      ...rest,
+      headers,
+      body: json !== undefined ? JSON.stringify(json) : rest.body,
+    })
   }
 
-  const response = await fetch(`${API_BASE}${path}`, {
-    ...rest,
-    headers,
-    body: json !== undefined ? JSON.stringify(json) : rest.body,
-  })
+  let response = await send()
+  if (response.status === 401 && auth) {
+    const refreshed = await refreshToken()
+    if (refreshed) {
+      response = await send()
+    } else {
+      emitAuthExpired()
+    }
+  }
 
   if (response.status === 204) return undefined as T
 
@@ -58,9 +98,6 @@ export async function api<T>(
   }
 
   if (!response.ok) {
-    if (response.status === 401 && auth) {
-      emitAuthExpired()
-    }
     const detail =
       typeof data === 'object' && data && 'detail' in data
         ? formatDetail((data as { detail: unknown }).detail)

@@ -518,9 +518,9 @@ onMounted(async () => {
   await scrollThreadToBottom()
   pollTimer = window.setInterval(() => {
     // C9: when WS is open, realtime covers list/unread; only poll as fallback.
+    if (document.hidden) return
     if (chats.wsStatus === 'open') return
-    void chats.fetchDialogs({ reloadMessages: true })
-    void chats.fetchUnreadSummary()
+    void chats.pollRefresh()
   }, 30000)
 })
 

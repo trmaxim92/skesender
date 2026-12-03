@@ -1,17 +1,64 @@
 from __future__ import annotations
 
+import ipaddress
 import json
+import socket
+from urllib.parse import urlparse
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi.concurrency import run_in_threadpool
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import get_settings
 from app.db import get_db
 from app.models import OutboundWebhook, User
 from app.rbac import ACTION_WRITE, SECTION_WEBHOOKS, require_permission, user_can
 from app.schemas import WEBHOOK_EVENT_TYPES, WebhookCreateRequest, WebhookOut, WebhookUpdateRequest
 
 router = APIRouter(prefix="/webhooks", tags=["webhooks"])
+
+_ALLOWED_SCHEMES = {"http", "https"}
+
+
+def _is_forbidden_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    return (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    )
+
+
+async def _validate_webhook_url(url: str) -> str:
+    """Block SSRF: only http(s) and no internal/loopback destinations."""
+    parsed = urlparse(url)
+    if parsed.scheme not in _ALLOWED_SCHEMES:
+        raise HTTPException(status_code=400, detail="URL должен начинаться с http:// или https://")
+    host = parsed.hostname
+    if not host:
+        raise HTTPException(status_code=400, detail="Некорректный URL вебхука")
+    try:
+        infos = await run_in_threadpool(
+            socket.getaddrinfo, host, parsed.port or (443 if parsed.scheme == "https" else 80),
+            0, socket.SOCK_STREAM,
+        )
+    except socket.gaierror as exc:
+        raise HTTPException(status_code=400, detail="Не удалось разрешить хост вебхука") from exc
+    allow_local = get_settings().debug
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(info[4][0])
+        except ValueError:
+            continue
+        if _is_forbidden_ip(ip) and not (allow_local and ip.is_loopback):
+            raise HTTPException(
+                status_code=400,
+                detail="Внутренние и служебные адреса недоступны для вебхуков",
+            )
+    return url
 
 
 def _require_webhook_write(user: User) -> None:
@@ -65,8 +112,9 @@ async def create_webhook(
 ) -> WebhookOut:
     _require_webhook_write(user)
     events = _validate_events(body.events)
+    url = await _validate_webhook_url(body.url.strip())
     row = OutboundWebhook(
-        url=body.url.strip(),
+        url=url,
         events_json=json.dumps(events),
         active=True,
         secret=body.secret,
@@ -90,7 +138,7 @@ async def update_webhook(
     if row is None:
         raise HTTPException(status_code=404, detail="Webhook not found")
     if body.url is not None:
-        row.url = body.url.strip()
+        row.url = await _validate_webhook_url(body.url.strip())
     if body.events is not None:
         row.events_json = json.dumps(_validate_events(body.events))
     if body.active is not None:

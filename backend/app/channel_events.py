@@ -14,6 +14,8 @@ logger = logging.getLogger(__name__)
 
 _RETENTION_DAYS = 14
 _MAX_ROWS = 3000
+_PRUNE_EVERY_WRITES = 50
+_writes_since_prune = 0
 
 
 def _infer_level(*, kind: str, status: str | None = None, last_error: str | None = None) -> str:
@@ -34,6 +36,7 @@ async def record_channel_event(
     level: str | None = None,
 ) -> None:
     """Best-effort append; never raises into callers."""
+    global _writes_since_prune
     try:
         lvl = level or _infer_level(kind=kind)
         async with SessionLocal() as session:
@@ -48,16 +51,24 @@ async def record_channel_event(
                 )
             )
             await session.commit()
-            # Lightweight prune: drop old rows when table grows.
-            count = (
-                await session.execute(select(ChannelEvent.id).limit(_MAX_ROWS + 1))
-            ).all()
-            if len(count) > _MAX_ROWS:
-                cutoff = utcnow() - timedelta(days=_RETENTION_DAYS)
-                await session.execute(
-                    delete(ChannelEvent).where(ChannelEvent.created_at < cutoff)
-                )
-                await session.commit()
+            _writes_since_prune += 1
+            if _writes_since_prune < _PRUNE_EVERY_WRITES:
+                return
+            _writes_since_prune = 0
+            # Retention by age + hard row cap, so the table cannot grow forever.
+            cutoff = utcnow() - timedelta(days=_RETENTION_DAYS)
+            await session.execute(
+                delete(ChannelEvent).where(ChannelEvent.created_at < cutoff)
+            )
+            keep_ids = (
+                select(ChannelEvent.id)
+                .order_by(ChannelEvent.created_at.desc(), ChannelEvent.id.desc())
+                .limit(_MAX_ROWS)
+            )
+            await session.execute(
+                delete(ChannelEvent).where(ChannelEvent.id.not_in(keep_ids))
+            )
+            await session.commit()
     except Exception:
         logger.exception("Failed to record channel event channel=%s kind=%s", channel_id, kind)
 

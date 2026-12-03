@@ -1976,15 +1976,10 @@ async def repair_message_media_endpoint(
 @router.get("/attachments/{attachment_id}", response_model=None)
 async def download_attachment(
     attachment_id: int,
-    token: str | None = Query(None),
     db: AsyncSession = Depends(get_db),
     creds: HTTPAuthorizationCredentials | None = Depends(bearer),
 ) -> FileResponse:
-    access = None
-    if creds and creds.credentials:
-        access = creds.credentials
-    elif token:
-        access = token
+    access = creds.credentials if creds and creds.credentials else None
     payload = decode_access_token(access) if access else None
     if not payload or "sub" not in payload:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")

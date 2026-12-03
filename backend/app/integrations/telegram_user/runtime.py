@@ -451,67 +451,74 @@ class TelegramUserRuntime:
                     name=f"tgapi-media-{channel_id}-{created_id}",
                 )
 
+        reconnect_delay = 2.0
         try:
-            await client.connect()
-            if fresh or not await client.is_user_authorized():
-                await self._qr_login(channel_id, client)
-            await self._stabilize_authorized_session(client)
-            await self._mark_online(channel_id, client, work_dir)
-            # Keep client alive until cancelled
-            await client.run_until_disconnected()
-        except asyncio.CancelledError:
-            raise
-        except Exception as exc:
-            # Do not "recover" on AuthKeyUnregistered — local session flag lies.
-            if _is_auth_key_error(exc):
-                _wipe_session_files(work_dir)
-                state.status = "error"
-                state.error = _AUTH_KEY_HINT
-                state.qr_shown.set()
-                await self._update_channel(
-                    channel_id,
-                    status=ChannelStatus.ERROR.value,
-                    last_error=state.error,
-                )
-                logger.exception("Telegram auth key unregistered channel=%s", channel_id)
-                return
-
-            recovery_exc: BaseException | None = None
-            try:
-                if client.is_connected() and await client.is_user_authorized():
-                    await self._stabilize_authorized_session(client)
-                    logger.warning(
-                        "Telegram user channel=%s recovered authorized session after error: %s",
-                        channel_id,
-                        exc,
-                    )
-                    await self._mark_online(channel_id, client, work_dir)
-                    await client.run_until_disconnected()
+            while True:
+                # Channel was stopped/deleted by an operator — do not resurrect it.
+                if self._states.get(channel_id) is not state:
                     return
-            except Exception as recover_fail:
-                recovery_exc = recover_fail
-                logger.exception(
-                    "Telegram user channel=%s recovery check failed", channel_id
-                )
-            state.status = "error"
-            if _is_auth_key_error(exc) or (
-                recovery_exc is not None and _is_auth_key_error(recovery_exc)
-            ):
-                _wipe_session_files(work_dir)
-                state.error = _AUTH_KEY_HINT
-            else:
-                err = str(exc)
-                if "Connection" in err or "failed" in err.lower():
-                    state.error = _MTPROTO_FAIL_HINT
-                else:
-                    state.error = err
-            state.qr_shown.set()
-            await self._update_channel(
-                channel_id,
-                status=ChannelStatus.ERROR.value,
-                last_error=state.error,
-            )
-            logger.exception("Telegram user client failed channel=%s", channel_id)
+                try:
+                    await client.connect()
+                    if not await client.is_user_authorized():
+                        # Session was logged out remotely — show QR again.
+                        await self._qr_login(channel_id, client)
+                        fresh = False
+                    await self._stabilize_authorized_session(client)
+                    await self._mark_online(channel_id, client, work_dir)
+                    reconnect_delay = 2.0
+                    # Returns on network loss — keep serving inbound messages.
+                    await client.run_until_disconnected()
+                    logger.warning(
+                        "Telegram user channel=%s disconnected — reconnecting", channel_id
+                    )
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    # Do not "recover" on AuthKeyUnregistered — local session flag lies.
+                    if _is_auth_key_error(exc):
+                        _wipe_session_files(work_dir)
+                        state.status = "error"
+                        state.error = _AUTH_KEY_HINT
+                        state.qr_shown.set()
+                        await self._update_channel(
+                            channel_id,
+                            status=ChannelStatus.ERROR.value,
+                            last_error=state.error,
+                        )
+                        logger.exception("Telegram auth key unregistered channel=%s", channel_id)
+                        return
+
+                    state.status = "error"
+                    err = str(exc)
+                    if "Connection" in err or "failed" in err.lower():
+                        state.error = _MTPROTO_FAIL_HINT
+                    else:
+                        state.error = err
+                    await self._update_channel(
+                        channel_id,
+                        status=ChannelStatus.ERROR.value,
+                        last_error=state.error,
+                    )
+                    logger.exception(
+                        "Telegram user client failed channel=%s — retry in %.1fs",
+                        channel_id,
+                        reconnect_delay,
+                    )
+                    try:
+                        if client.is_connected():
+                            await client.disconnect()
+                    except Exception:
+                        pass
+                    await asyncio.sleep(reconnect_delay)
+                    reconnect_delay = min(reconnect_delay * 2, 60.0)
+                    continue
+
+                try:
+                    if client.is_connected():
+                        await client.disconnect()
+                except Exception:
+                    pass
+                await asyncio.sleep(reconnect_delay)
         finally:
             try:
                 if client.is_connected():

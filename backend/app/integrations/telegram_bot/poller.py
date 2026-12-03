@@ -131,36 +131,55 @@ class TelegramBotPoller:
                         max_update_id = (
                             update_id if max_update_id is None else max(max_update_id, update_id)
                         )
-                    # C2: ingest without blocking on file download.
-                    msg = await process_update(
-                        session, channel, update, download_media=False
-                    )
-                    if msg is not None:
-                        if any(
-                            not att.storage_path
-                            for att in (msg.attachments or [])
-                            if att.provider_file_id
-                        ):
-                            media_ids.append(msg.id)
-                        result = await session.execute(
-                            select(Dialog)
-                            .options(
-                                selectinload(Dialog.channel),
-                                selectinload(Dialog.current_appeal),
+                    # Per-update savepoint: one poisoned update must not roll back
+                    # the whole batch and stall the channel forever.
+                    event = None
+                    media_id = None
+                    try:
+                        async with session.begin_nested():
+                            # C2: ingest without blocking on file download.
+                            msg = await process_update(
+                                session, channel, update, download_media=False
                             )
-                            .where(Dialog.id == msg.dialog_id)
+                            if msg is not None:
+                                if any(
+                                    not att.storage_path
+                                    for att in (msg.attachments or [])
+                                    if att.provider_file_id
+                                ):
+                                    media_id = msg.id
+                                result = await session.execute(
+                                    select(Dialog)
+                                    .options(
+                                        selectinload(Dialog.channel),
+                                        selectinload(Dialog.current_appeal),
+                                    )
+                                    .where(Dialog.id == msg.dialog_id)
+                                )
+                                dialog = result.scalar_one_or_none()
+                                await session.refresh(
+                                    msg, attribute_names=["attachments"]
+                                )
+                                if dialog is not None:
+                                    if update.get("edited_message"):
+                                        event = message_updated_event(
+                                            dialog, msg, channel.transport
+                                        )
+                                    else:
+                                        event = message_created_event(
+                                            dialog, msg, channel.transport
+                                        )
+                    except Exception:
+                        logger.exception(
+                            "Bad Telegram update skipped channel=%s update_id=%s",
+                            channel_id,
+                            update_id,
                         )
-                        dialog = result.scalar_one_or_none()
-                        await session.refresh(msg, attribute_names=["attachments"])
-                        if dialog is not None:
-                            if update.get("edited_message"):
-                                events.append(
-                                    message_updated_event(dialog, msg, channel.transport)
-                                )
-                            else:
-                                events.append(
-                                    message_created_event(dialog, msg, channel.transport)
-                                )
+                        continue
+                    if media_id is not None:
+                        media_ids.append(media_id)
+                    if event is not None:
+                        events.append(event)
 
                 if max_update_id is not None:
                     channel.poll_marker = max_update_id + 1

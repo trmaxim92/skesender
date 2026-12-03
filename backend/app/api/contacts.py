@@ -45,12 +45,14 @@ from app.models import (
     utcnow,
 )
 from app.rbac import (
+    ACTION_MANAGE_USERS,
     ACTION_WRITE,
     SECTION_CHATS,
     SECTION_CONTACTS,
     load_user_rbac,
     require_permission,
     user_can,
+    user_is_admin,
 )
 from app.schemas import (
     AppealOut,
@@ -97,6 +99,18 @@ def _require_write(user: User) -> None:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Текущий статус не позволяет писать",
         )
+
+
+def _ensure_contact_mutable(user: User, contact: Contact) -> None:
+    """Operators must not modify a contact pinned to another manager."""
+    if contact.assignee_id is None or contact.assignee_id == user.id:
+        return
+    if user_is_admin(user) or user_can(user, ACTION_MANAGE_USERS):
+        return
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Контакт закреплён за другим сотрудником",
+    )
 
 
 def _normalize_phone(raw: str) -> str:
@@ -812,6 +826,7 @@ async def update_contact(
 ) -> ContactOut:
     _require_write(user)
     contact = await _get_contact(db, contact_id)
+    _ensure_contact_mutable(user, contact)
     if body.name is not None:
         contact.name = body.name.strip() or contact.name
     if body.phone is not None:
@@ -839,6 +854,7 @@ async def update_contact_fields(
     """Save the same client-card fields as in chats (shared FieldDefinition catalog)."""
     _require_write(user)
     contact = await _get_contact(db, contact_id)
+    _ensure_contact_mutable(user, contact)
     await _apply_client_fields(
         db,
         contact,
@@ -976,6 +992,7 @@ async def add_comment(
     contact = await db.get(Contact, contact_id)
     if contact is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Контакт не найден")
+    _ensure_contact_mutable(user, contact)
     text = (body.text or "").strip()
     if not text:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Введите комментарий")
@@ -1050,6 +1067,7 @@ async def send_contact_message(
         )
     user = await load_user_rbac(db, user)
     contact = await _get_contact(db, contact_id)
+    _ensure_contact_mutable(user, contact)
 
     from app.dialogs import is_messenger_phone_key
 

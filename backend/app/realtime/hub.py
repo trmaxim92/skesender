@@ -14,6 +14,7 @@ logger = logging.getLogger(__name__)
 
 CHATS_CHANNEL = "skysender:chats"
 CONTROL_DISCONNECT = "control.disconnect_user"
+CONTROL_AI_ENQUEUE = "control.ai_enqueue"
 
 
 @dataclass
@@ -82,6 +83,14 @@ class ChatHub:
                         uid = event.get("user_id")
                         if isinstance(uid, int):
                             await self._local_disconnect_user(uid)
+                        continue
+                    if event.get("type") == CONTROL_AI_ENQUEUE:
+                        dialog_id = event.get("dialog_id")
+                        message_id = event.get("message_id")
+                        if isinstance(dialog_id, int) and isinstance(message_id, int):
+                            from app.ai.worker import worker as ai_worker
+
+                            ai_worker.enqueue(dialog_id, message_id)
                         continue
                     await self._local_broadcast(event)
             except asyncio.CancelledError:
@@ -183,6 +192,20 @@ class ChatHub:
             if department_id is None or int(department_id) not in info.department_ids:
                 return False
         return True
+
+    async def publish_control(self, payload: dict[str, Any]) -> bool:
+        """Publish a control frame to every worker (never forwarded to WS clients)."""
+        if not redis_enabled():
+            return False
+        try:
+            r = await get_redis()
+            if r is None:
+                return False
+            await r.publish(CHATS_CHANNEL, json.dumps(payload, ensure_ascii=False))
+            return True
+        except Exception:
+            logger.exception("Failed to publish control frame %s", payload.get("type"))
+            return False
 
     async def broadcast(self, event: dict[str, Any]) -> None:
         """Fan-out to all workers via Redis, or local-only without REDIS_URL."""

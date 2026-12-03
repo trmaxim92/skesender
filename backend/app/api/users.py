@@ -29,7 +29,10 @@ from app.rbac import (
     SECTION_EMPLOYEES,
     load_user_rbac,
     require_permission,
+    role_all_channels,
     user_can,
+    user_is_admin,
+    user_permissions,
 )
 from app.realtime.hub import hub
 from app.schemas import UserCreateRequest, UserOut, UserUpdateRequest
@@ -53,17 +56,49 @@ async def _load_user(db: AsyncSession, user_id: int) -> User | None:
     return result.scalar_one_or_none()
 
 
+async def _load_role_for_grant(db: AsyncSession, role_id: int) -> AccessRole | None:
+    return (
+        await db.execute(
+            select(AccessRole)
+            .options(selectinload(AccessRole.permissions))
+            .where(AccessRole.id == role_id)
+        )
+    ).scalar_one_or_none()
+
+
+def _ensure_can_grant_role(actor: User, role_row: AccessRole | None) -> None:
+    """Non-admins cannot escalate: no admin role, no rights/channels they lack."""
+    if role_row is None or user_is_admin(actor):
+        return
+    if role_row.slug == Role.ADMIN.value:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Только администратор может назначать администраторов",
+        )
+    if role_row.all_channels and not role_all_channels(actor):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Нельзя выдать роль с доступом ко всем каналам",
+        )
+    extra = {p.code for p in (role_row.permissions or [])} - user_permissions(actor)
+    if extra:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Нельзя выдать права, которых нет у вас",
+        )
+
+
 async def _set_channels(db: AsyncSession, user_id: int, channel_ids: list[int]) -> None:
     await db.execute(delete(UserChannel).where(UserChannel.user_id == user_id))
     await db.flush()
-    for cid in channel_ids:
+    for cid in set(channel_ids):
         db.add(UserChannel(user_id=user_id, channel_id=cid))
 
 
 async def _set_departments(db: AsyncSession, user_id: int, department_ids: list[int]) -> None:
     await db.execute(delete(UserDepartment).where(UserDepartment.user_id == user_id))
     await db.flush()
-    for did in department_ids:
+    for did in set(department_ids):
         db.add(UserDepartment(user_id=user_id, department_id=did))
 
 
@@ -110,18 +145,24 @@ async def create_user(
 
     access_role_id = body.access_role_id
     legacy_role = body.role.value if body.role else Role.OPERATOR.value
+    role_row: AccessRole | None = None
     if access_role_id is None:
         role_row = (
-            await db.execute(select(AccessRole).where(AccessRole.slug == legacy_role))
+            await db.execute(
+                select(AccessRole)
+                .options(selectinload(AccessRole.permissions))
+                .where(AccessRole.slug == legacy_role)
+            )
         ).scalar_one_or_none()
         if role_row:
             access_role_id = role_row.id
     else:
-        role_row = await db.get(AccessRole, access_role_id)
+        role_row = await _load_role_for_grant(db, access_role_id)
         if role_row is None:
             raise HTTPException(status_code=400, detail="Роль не найдена")
         if role_row.slug in {Role.ADMIN.value, Role.OPERATOR.value, Role.VIEWER.value}:
             legacy_role = role_row.slug
+    _ensure_can_grant_role(current, role_row)
 
     user = User(
         email=email,
@@ -151,6 +192,11 @@ async def update_user(
     user = await _load_user(db, user_id)
     if user is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if user.id != current.id and user_is_admin(user) and not user_is_admin(current):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Только администратор может изменять администратора",
+        )
 
     revoke_sessions = False
     if body.name is not None:
@@ -163,23 +209,34 @@ async def update_user(
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email already used")
             user.email = email
     if body.access_role_id is not None:
-        role_row = await db.get(AccessRole, body.access_role_id)
+        role_row = await _load_role_for_grant(db, body.access_role_id)
         if role_row is None:
             raise HTTPException(status_code=400, detail="Роль не найдена")
         if user.id == current.id and role_row.slug != Role.ADMIN.value and user.role == Role.ADMIN.value:
             raise HTTPException(status_code=400, detail="Cannot demote yourself")
+        _ensure_can_grant_role(current, role_row)
         user.access_role_id = role_row.id
         if role_row.slug in {Role.ADMIN.value, Role.OPERATOR.value, Role.VIEWER.value}:
             user.role = role_row.slug
     elif body.role is not None:
         if user.id == current.id and body.role != Role.ADMIN:
             raise HTTPException(status_code=400, detail="Cannot demote yourself")
-        user.role = body.role.value
         role_row = (
-            await db.execute(select(AccessRole).where(AccessRole.slug == body.role.value))
+            await db.execute(
+                select(AccessRole)
+                .options(selectinload(AccessRole.permissions))
+                .where(AccessRole.slug == body.role.value)
+            )
         ).scalar_one_or_none()
-        if role_row:
+        if role_row is not None:
+            _ensure_can_grant_role(current, role_row)
             user.access_role_id = role_row.id
+        elif not user_is_admin(current):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Только администратор может менять системную роль",
+            )
+        user.role = body.role.value
     if body.is_active is not None:
         if user.id == current.id and not body.is_active:
             raise HTTPException(status_code=400, detail="Cannot deactivate yourself")
@@ -188,6 +245,11 @@ async def update_user(
             revoke_sessions = True
         user.is_active = body.is_active
     if body.password:
+        if user.id != current.id and not user_is_admin(current):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Только администратор может менять пароль другому сотруднику",
+            )
         user.password_hash = hash_password(body.password)
         user.token_version = int(user.token_version or 0) + 1
         revoke_sessions = True
@@ -220,6 +282,11 @@ async def delete_user(
     if not is_admin and user.access_role_id is not None:
         role_row = await db.get(AccessRole, user.access_role_id)
         is_admin = bool(role_row and role_row.slug == Role.ADMIN.value)
+    if is_admin and not user_is_admin(current):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Только администратор может удалить администратора",
+        )
     if is_admin:
         admin_role_ids = list(
             (

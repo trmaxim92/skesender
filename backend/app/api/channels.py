@@ -191,6 +191,7 @@ async def update_channel(
     channel = await _load_channel(db, channel_id)
     if channel is None:
         raise HTTPException(status_code=404, detail="Channel not found")
+    await ensure_channel_access(user, channel_id, db)
     if body.name is not None:
         channel.name = body.name.strip()
     if body.department_id is not None:
@@ -567,6 +568,9 @@ async def qr_status(
     user: User = Depends(require_permission(SECTION_CHANNELS)),
 ) -> MaxQrStatusResponse:
     channel = await _load_channel(db, channel_id)
+    if channel is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Channel not found")
+    await ensure_channel_access(user, channel_id, db)
     rt = _qr_runtime_for(channel) if channel is not None else None
     if channel is None or rt is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Channel not found")
@@ -624,6 +628,7 @@ async def reconnect_channel(
     channel = await _load_channel(db, channel_id)
     if channel is None:
         raise HTTPException(status_code=404, detail="Channel not found")
+    await ensure_channel_access(user, channel_id, db)
     if not channel.credentials_enc:
         raise HTTPException(
             status_code=400,
@@ -658,6 +663,7 @@ async def delete_channel(
     channel = result.scalar_one_or_none()
     if channel is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Channel not found")
+    await ensure_channel_access(user, channel_id, db)
     transport = channel.transport
 
     # ORM default would SET NULL on dialogs.channel_id (NOT NULL) → IntegrityError.

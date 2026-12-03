@@ -1,5 +1,6 @@
 ﻿from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -8,10 +9,20 @@ from sqlalchemy import inspect as sa_inspect
 from app.models import Appeal, ChannelTransport, ChatMessage, Dialog
 from app.realtime.hub import hub
 from app.realtime.webhooks import dispatch_webhook_event
+from app.redisutil import redis_enabled
 from app.schemas import DialogOut
 from app.serializers import message_to_out
 
 logger = logging.getLogger(__name__)
+
+# Keep strong references to fire-and-forget tasks (avoids GC of pending work).
+_bg_tasks: set = set()
+
+
+def _spawn(coro) -> None:
+    task = asyncio.create_task(coro)
+    _bg_tasks.add(task)
+    task.add_done_callback(_bg_tasks.discard)
 
 
 def _safe_current_appeal(dialog: Dialog) -> Appeal | None:
@@ -133,15 +144,13 @@ def channel_status_event(channel_payload: dict[str, Any]) -> dict[str, Any]:
 
 async def emit_event(event: dict[str, Any]) -> None:
     """Broadcast to WS clients, webhooks, and Web Push (phone shade)."""
-    import asyncio
-
     event_type = event.get("type")
     message = event.get("message")
     is_internal = isinstance(message, dict) and bool(message.get("is_internal"))
 
     # Start Web Push ASAP — before WS fan-out waits on slow clients.
     if isinstance(event_type, str) and not is_internal:
-        asyncio.create_task(_fanout_web_push(event_type, event))
+        _spawn(_fanout_web_push(event_type, event))
 
     try:
         await hub.broadcast(event)
@@ -160,7 +169,7 @@ async def emit_event(event: dict[str, Any]) -> None:
             except Exception:
                 logger.exception("Webhook fan-out failed for %s", event_type)
 
-        asyncio.create_task(_fanout())
+        _spawn(_fanout())
 
     # AI module: enqueue inbound customer messages (leader worker consumes).
     if event_type == "message.created" and not is_internal:
@@ -171,11 +180,32 @@ async def emit_event(event: dict[str, Any]) -> None:
                 dialog_id = dialog.get("id")
                 message_id = message.get("id")
                 if dialog_id is not None and message_id is not None:
-                    from app.ai.worker import worker as ai_worker
-
-                    ai_worker.enqueue(int(dialog_id), int(message_id))
+                    _enqueue_ai(int(dialog_id), int(message_id))
         except Exception:
             logger.exception("AI enqueue failed")
+
+
+def _enqueue_ai(dialog_id: int, message_id: int) -> None:
+    """Deliver an inbound message to the AI worker, which runs on the leader only."""
+    from app.ai.worker import worker as ai_worker
+
+    if not redis_enabled():
+        ai_worker.enqueue(dialog_id, message_id)
+        return
+
+    async def _publish() -> None:
+        published = await hub.publish_control(
+            {
+                "type": "control.ai_enqueue",
+                "dialog_id": dialog_id,
+                "message_id": message_id,
+            }
+        )
+        if not published:
+            # Redis hiccup — fall back to the local worker (no-op if not leader).
+            ai_worker.enqueue(dialog_id, message_id)
+
+    _spawn(_publish())
 
 
 async def _fanout_web_push(event_type: str, event: dict[str, Any]) -> None:

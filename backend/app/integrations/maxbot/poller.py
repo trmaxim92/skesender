@@ -179,34 +179,55 @@ class MaxBotPoller:
                 if channel is None:
                     return
                 for update in updates:
-                    if isinstance(update, dict):
-                        msg = await process_update(
-                            session, channel, update, download_media=False
-                        )
-                        if msg is not None:
-                            processed += 1
-                            if any(
-                                not att.storage_path
-                                for att in (msg.attachments or [])
-                                if att.remote_url or att.provider_file_id
-                            ):
-                                media_ids.append(msg.id)
-                            result = await session.execute(
-                                select(Dialog)
-                                .options(
-                                    selectinload(Dialog.channel),
-                                    selectinload(Dialog.current_appeal),
-                                )
-                                .where(Dialog.id == msg.dialog_id)
+                    if not isinstance(update, dict):
+                        continue
+                    # Per-update savepoint: one poisoned update must not roll back
+                    # the whole batch (and block the channel forever).
+                    event = None
+                    media_id = None
+                    try:
+                        async with session.begin_nested():
+                            msg = await process_update(
+                                session, channel, update, download_media=False
                             )
-                            dialog = result.scalar_one_or_none()
-                            await session.refresh(msg, attribute_names=["attachments"])
-                            if dialog is not None:
-                                events.append(
-                                    message_created_event(dialog, msg, channel.transport)
+                            if msg is not None:
+                                processed += 1
+                                if any(
+                                    not att.storage_path
+                                    for att in (msg.attachments or [])
+                                    if att.remote_url or att.provider_file_id
+                                ):
+                                    media_id = msg.id
+                                result = await session.execute(
+                                    select(Dialog)
+                                    .options(
+                                        selectinload(Dialog.channel),
+                                        selectinload(Dialog.current_appeal),
+                                    )
+                                    .where(Dialog.id == msg.dialog_id)
                                 )
-                        else:
-                            skipped += 1
+                                dialog = result.scalar_one_or_none()
+                                await session.refresh(
+                                    msg, attribute_names=["attachments"]
+                                )
+                                if dialog is not None:
+                                    event = message_created_event(
+                                        dialog, msg, channel.transport
+                                    )
+                            else:
+                                skipped += 1
+                    except Exception:
+                        skipped += 1
+                        logger.exception(
+                            "Bad MAX update skipped channel=%s type=%s",
+                            channel_id,
+                            update.get("update_type") or update.get("updateType"),
+                        )
+                        continue
+                    if media_id is not None:
+                        media_ids.append(media_id)
+                    if event is not None:
+                        events.append(event)
 
                 if new_marker is not None:
                     channel.poll_marker = int(new_marker)

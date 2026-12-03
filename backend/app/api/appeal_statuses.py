@@ -21,7 +21,8 @@ router = APIRouter(prefix="/appeal-statuses", tags=["appeal-statuses"])
 
 
 def _require_stages_admin(user: User = Depends(get_current_user)) -> User:
-    if not (user_can(user, SECTION_CONTACTS) or user_can(user, SECTION_SETTINGS)):
+    """Global workflow stages are configuration — settings access only."""
+    if not user_can(user, SECTION_SETTINGS):
         raise HTTPException(status_code=403, detail="Недостаточно прав")
     return user
 

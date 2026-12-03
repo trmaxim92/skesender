@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import delete, select
@@ -13,7 +14,11 @@ from app.rbac import (
     ACTION_MANAGE_USERS,
     ALL_PERMISSIONS,
     SECTION_LABELS,
+    accessible_channel_ids,
     require_permission,
+    role_all_channels,
+    user_is_admin,
+    user_permissions,
 )
 from app.schemas import (
     AccessRoleCreateRequest,
@@ -61,8 +66,44 @@ async def _load_role(db: AsyncSession, role_id: int) -> AccessRole | None:
 async def _set_role_channels(db: AsyncSession, role_id: int, channel_ids: list[int]) -> None:
     await db.execute(delete(RoleChannel).where(RoleChannel.role_id == role_id))
     await db.flush()
-    for cid in channel_ids:
+    for cid in set(channel_ids):
         db.add(RoleChannel(role_id=role_id, channel_id=cid))
+
+
+async def _assert_role_within_actor(
+    db: AsyncSession,
+    actor: User,
+    *,
+    role: AccessRole | None = None,
+    codes: set[str] | None = None,
+    all_channels: bool | None = None,
+    channel_ids: list[int] | None = None,
+) -> None:
+    """Non-admins may not edit system roles or grant rights/channels they lack."""
+    if user_is_admin(actor):
+        return
+    if role is not None and role.is_system:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Системную роль может менять только администратор",
+        )
+    if codes is not None and codes - user_permissions(actor):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Нельзя выдать права, которых нет у вас",
+        )
+    if all_channels and not role_all_channels(actor):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Нельзя выдать доступ ко всем каналам",
+        )
+    if channel_ids:
+        allowed = await accessible_channel_ids(actor, db)
+        if allowed is not None and not set(channel_ids).issubset(set(allowed)):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Нельзя выдать доступ к недоступным вам каналам",
+            )
 
 
 @router.get("/permissions", response_model=list[PermissionCatalogItem])
@@ -92,15 +133,24 @@ async def list_roles(
 async def create_role(
     body: AccessRoleCreateRequest,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_permission(ACTION_MANAGE_USERS)),
+    current: User = Depends(require_permission(ACTION_MANAGE_USERS)),
 ) -> AccessRoleOut:
     name = body.name.strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Укажите название роли")
     slug = _slugify(name)
     exists = await db.execute(select(AccessRole).where(AccessRole.slug == slug))
     if exists.scalar_one_or_none():
-        slug = f"{slug}-{int(__import__('time').time()) % 100000}"
+        slug = f"{slug[:50]}-{uuid4().hex[:6]}"
 
-    codes = [c for c in body.permissions if c in ALL_PERMISSIONS]
+    codes = {c for c in body.permissions if c in ALL_PERMISSIONS}
+    await _assert_role_within_actor(
+        db,
+        current,
+        codes=codes,
+        all_channels=body.all_channels,
+        channel_ids=body.channel_ids,
+    )
     role = AccessRole(
         name=name,
         slug=slug,
@@ -124,20 +174,36 @@ async def update_role(
     role_id: int,
     body: AccessRoleUpdateRequest,
     db: AsyncSession = Depends(get_db),
-    _: User = Depends(require_permission(ACTION_MANAGE_USERS)),
+    current: User = Depends(require_permission(ACTION_MANAGE_USERS)),
 ) -> AccessRoleOut:
     role = await _load_role(db, role_id)
     if role is None:
         raise HTTPException(status_code=404, detail="Роль не найдена")
 
+    codes = (
+        {c for c in body.permissions if c in ALL_PERMISSIONS}
+        if body.permissions is not None
+        else None
+    )
+    await _assert_role_within_actor(
+        db,
+        current,
+        role=role,
+        codes=codes,
+        all_channels=bool(body.all_channels),
+        channel_ids=body.channel_ids,
+    )
+
     if body.name is not None:
-        role.name = body.name.strip()
+        name = body.name.strip()
+        if not name:
+            raise HTTPException(status_code=400, detail="Укажите название роли")
+        role.name = name
     if body.all_channels is not None:
         role.all_channels = body.all_channels
         if body.all_channels:
             await _set_role_channels(db, role.id, [])
-    if body.permissions is not None:
-        codes = {c for c in body.permissions if c in ALL_PERMISSIONS}
+    if codes is not None:
         await db.execute(delete(RolePermission).where(RolePermission.role_id == role.id))
         await db.flush()
         for code in codes:
