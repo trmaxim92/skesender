@@ -1,7 +1,8 @@
 ﻿#!/usr/bin/env bash
 set -euo pipefail
 
-HOST="${HOST:-62.217.183.111}"
+HOST="${HOST:-157.22.212.192}"
+PUBLIC_URL="${PUBLIC_URL:-https://skyscale.ru}"
 APP_DIR=/opt/order-elite
 REPO=https://github.com/trmaxim92/skesender.git
 
@@ -67,7 +68,7 @@ DEBUG=false
 SECRET_KEY=${SECRET}
 DATABASE_URL=postgresql+asyncpg://orderelite:${DB_PASS}@127.0.0.1:5432/orderelite
 ACCESS_TOKEN_EXPIRE_MINUTES=1440
-CORS_ORIGINS=http://${HOST},http://127.0.0.1
+CORS_ORIGINS=${PUBLIC_URL},http://${HOST},http://127.0.0.1
 SEED_ADMIN_EMAIL=admin@order-elite.local
 SEED_ADMIN_PASSWORD=ChangeMeNow1!
 SEED_ADMIN_NAME=Admin

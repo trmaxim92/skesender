@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-HOST=62.217.183.111
+HOST=157.22.212.192
 APP_DIR=/opt/order-elite
 
 cd "$APP_DIR/frontend"
