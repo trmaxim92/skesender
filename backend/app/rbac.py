@@ -285,6 +285,14 @@ async def seed_access_roles(session: AsyncSession) -> dict[str, AccessRole]:
             for code in spec["permissions"]:
                 if code not in existing:
                     session.add(RolePermission(role_id=role.id, code=code))
+        elif role.slug == Role.VIEWER.value:
+            # «Наблюдатель» — вся компания. Наблюдатель по отделу — копия роли.
+            if not role.all_departments or role.own_only:
+                role.all_departments = True
+                role.own_only = False
+                await session.execute(
+                    delete(RoleDepartment).where(RoleDepartment.role_id == role.id)
+                )
         by_slug[spec["slug"]] = role
     await session.flush()
 
