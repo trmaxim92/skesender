@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 
+from app.integrations.avito.adapter import _sent_external_id
 from app.integrations.avito.inbox import (
     _chat_contact,
     _content_attachment,
@@ -11,6 +12,14 @@ from app.integrations.avito.inbox import (
     _message_text,
     webhook_signature,
 )
+
+
+def test_sent_external_id_matches_ingest_format() -> None:
+    # Webhook/poller store `chat_id:message_id`; outbound rows must match it,
+    # otherwise the provider echo creates a duplicate row in the CRM.
+    assert _sent_external_id("chat-1", {"id": "m1"}) == "chat-1:m1"
+    assert _sent_external_id("chat-1", {"id": 42}) == "chat-1:42"
+    assert _sent_external_id("chat-1", {}) is None
 
 
 def test_webhook_signature_is_stable_and_channel_bound(monkeypatch) -> None:

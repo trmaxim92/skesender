@@ -18,6 +18,17 @@ from app.security import encrypt_secret
 logger = logging.getLogger(__name__)
 
 
+def _sent_external_id(chat_id: str, payload: dict[str, Any]) -> str | None:
+    """Match the `chat_id:message_id` format used by webhook/poller ingest.
+
+    Otherwise the provider echo of our own message is stored as a second row.
+    """
+    message_id = payload.get("id")
+    if message_id is None:
+        return None
+    return f"{chat_id}:{message_id}"
+
+
 class AvitoAdapter:
     transport = ChannelTransport.AVITO
 
@@ -119,17 +130,15 @@ class AvitoAdapter:
         reply_to_external_id: str | None = None,
     ) -> SendResult:
         creds = channel_credentials(channel)
+        chat_id = dialog.external_chat_id
         payload = await avito_client.send_text(
             channel.id,
             creds,
             str(channel.external_id or ""),
-            dialog.external_chat_id,
+            chat_id,
             text,
         )
-        return SendResult(
-            external_id=str(payload.get("id")) if payload.get("id") is not None else None,
-            raw=payload,
-        )
+        return SendResult(external_id=_sent_external_id(chat_id, payload), raw=payload)
 
     async def send_media(
         self,
@@ -145,6 +154,7 @@ class AvitoAdapter:
     ) -> SendResult:
         creds = channel_credentials(channel)
         user_id = str(channel.external_id or "")
+        chat_id = dialog.external_chat_id
         if kind == "image":
             image_id = await avito_client.upload_image(
                 channel.id,
@@ -155,7 +165,7 @@ class AvitoAdapter:
                 mime_type=mime_type,
             )
             payload = await avito_client.send_image(
-                channel.id, creds, user_id, dialog.external_chat_id, image_id
+                channel.id, creds, user_id, chat_id, image_id
             )
         else:
             file_id = await avito_client.upload_file(
@@ -167,17 +177,12 @@ class AvitoAdapter:
                 mime_type=mime_type,
             )
             payload = await avito_client.send_file(
-                channel.id, creds, user_id, dialog.external_chat_id, file_id
+                channel.id, creds, user_id, chat_id, file_id
             )
         if caption:
             # Avito messenger sends caption as a separate text message.
-            await avito_client.send_text(
-                channel.id, creds, user_id, dialog.external_chat_id, caption
-            )
-        return SendResult(
-            external_id=str(payload.get("id")) if payload.get("id") is not None else None,
-            raw=payload,
-        )
+            await avito_client.send_text(channel.id, creds, user_id, chat_id, caption)
+        return SendResult(external_id=_sent_external_id(chat_id, payload), raw=payload)
 
     async def edit_text(
         self,
