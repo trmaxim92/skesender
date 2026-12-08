@@ -70,6 +70,11 @@ class Settings(BaseSettings):
     fleet_sync_interval_sec: int = 3600
     # IANA timezone used for mailing quiet hours (operators set local hours).
     mailing_timezone: str = "Europe/Moscow"
+    # Avito Business API
+    avito_api_base: str = "https://api.avito.ru"
+    avito_poll_interval_sec: int = 60
+    # Public base URL used to build Avito webhook URLs (must be HTTPS).
+    public_base_url: str = "https://skyscale.ru"
     # Comma-separated Fleet work_status filter (empty = all, including fired)
     fleet_work_statuses: str = "working,not_working"
     # Legacy unused: GigaChat/AI runtime settings live in ai_global_settings (UI module).

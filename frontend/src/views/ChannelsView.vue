@@ -1,4 +1,4 @@
-﻿<script setup lang="ts">
+﻿﻿<script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Copy, Pencil, Plus, Power, RefreshCw, Trash2, Unplug } from 'lucide-vue-next'
 import { useAuthStore } from '@/stores/auth'
@@ -172,6 +172,7 @@ const transportTone = computed(() => ({
   max: 'bg-max text-white',
   telegram: 'bg-tg text-white',
   tgapi: 'bg-tg text-white',
+  avito: 'bg-avito text-white',
   vk: 'bg-vk text-white',
   webchat: 'bg-brand text-white',
 }))

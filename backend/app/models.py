@@ -32,6 +32,7 @@ class ChannelTransport(StrEnum):
     MAX = "max"
     TELEGRAM = "telegram"
     TGAPI = "tgapi"
+    AVITO = "avito"
     VK = "vk"
     WEBCHAT = "webchat"
 

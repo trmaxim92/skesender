@@ -17,11 +17,13 @@ const options: { transport: ChannelTransport; hint: string; ready: boolean }[] =
   { transport: 'max', hint: 'Личный аккаунт по QR (PyMax)', ready: true },
   { transport: 'telegram', hint: 'Токен от @BotFather', ready: true },
   { transport: 'tgapi', hint: 'Личный аккаунт по QR (Telethon)', ready: true },
+  { transport: 'avito', hint: 'Аккаунт Авито: ключи client_id и client_secret', ready: true },
 ]
 
 const title = computed(() => {
   if (channels.connectStep === 'details') return 'Название и отдел'
   if (channels.connectStep === 'bot_token') return 'Токен бота'
+  if (channels.connectStep === 'avito') return 'Ключи Авито'
   if (channels.connectStep === 'qr') return 'Сканируйте QR'
   return 'Добавить канал'
 })
@@ -209,6 +211,69 @@ watch(
           class="rounded-xl bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
           :disabled="channels.connecting"
           @click="channels.connectBot()"
+        >
+          {{ channels.connecting ? 'Подключаем…' : 'Подключить' }}
+        </button>
+      </div>
+    </div>
+
+    <div v-else-if="channels.connectStep === 'avito'" class="space-y-4">
+      <p class="text-sm text-muted">
+        Ключи приложения из кабинета Авито: «Настройки → API и автозагрузка».
+        Для каждого аккаунта — своя пара ключей, количество аккаунтов не ограничено.
+        Канал: <strong>{{ channels.channelName }}</strong>
+      </p>
+      <label class="block">
+        <span class="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-muted">client_id</span>
+        <input
+          v-model="channels.avitoClientId"
+          type="text"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="Например: 1a2b3c4d5e..."
+          class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 font-mono text-sm outline-none ring-brand focus:ring-2"
+        />
+      </label>
+      <label class="block">
+        <span class="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-muted">client_secret</span>
+        <input
+          v-model="channels.avitoClientSecret"
+          type="password"
+          autocomplete="off"
+          placeholder="Секрет приложения"
+          class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 font-mono text-sm outline-none ring-brand focus:ring-2"
+        />
+      </label>
+      <label class="block">
+        <span class="mb-1.5 block text-xs font-semibold uppercase tracking-wide text-muted">
+          user_id <span class="normal-case font-normal">(необязательно)</span>
+        </span>
+        <input
+          v-model="channels.avitoUserId"
+          type="text"
+          autocomplete="off"
+          spellcheck="false"
+          placeholder="Номер пользователя Авито, если не определяется автоматически"
+          class="w-full rounded-xl border border-line bg-surface px-3.5 py-2.5 font-mono text-sm outline-none ring-brand focus:ring-2"
+        />
+        <span class="mt-1.5 block text-xs text-muted">
+          Нужен только если у приложения нет доступа к /core/v1/accounts/self.
+        </span>
+      </label>
+      <p v-if="channels.connectError" class="text-sm text-danger">{{ channels.connectError }}</p>
+      <div class="flex justify-end gap-2">
+        <button
+          type="button"
+          class="rounded-xl px-4 py-2 text-sm text-muted hover:bg-surface"
+          @click="channels.connectStep = 'details'"
+        >
+          Назад
+        </button>
+        <button
+          type="button"
+          class="rounded-xl bg-brand px-4 py-2 text-sm font-semibold text-white disabled:opacity-60"
+          :disabled="channels.connecting"
+          @click="channels.connectAvito()"
         >
           {{ channels.connecting ? 'Подключаем…' : 'Подключить' }}
         </button>

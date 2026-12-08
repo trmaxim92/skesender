@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import {
+  connectAvitoRequest,
   connectMaxBotRequest,
   connectTelegramBotRequest,
   connectWebchatRequest,
@@ -20,7 +21,7 @@ import { updateChannelRequest } from '@/api/settings'
 import { ApiError } from '@/api/client'
 import type { Channel, ChannelTransport } from '@/types'
 
-export type ConnectStep = 'pick' | 'details' | 'bot_token' | 'qr' | null
+export type ConnectStep = 'pick' | 'details' | 'bot_token' | 'avito' | 'qr' | null
 
 export const useChannelsStore = defineStore('channels', () => {
   const channels = ref<Channel[]>([])
@@ -32,6 +33,9 @@ export const useChannelsStore = defineStore('channels', () => {
   const channelName = ref('')
   const departmentId = ref<number | null>(null)
   const botToken = ref('')
+  const avitoClientId = ref('')
+  const avitoClientSecret = ref('')
+  const avitoUserId = ref('')
   const proxyUrl = ref('')
   const connecting = ref(false)
   const qrPendingId = ref<number | null>(null)
@@ -72,6 +76,9 @@ export const useChannelsStore = defineStore('channels', () => {
     channelName.value = ''
     departmentId.value = null
     botToken.value = ''
+    avitoClientId.value = ''
+    avitoClientSecret.value = ''
+    avitoUserId.value = ''
     proxyUrl.value = ''
     qrUrl.value = ''
     qrStatus.value = ''
@@ -114,6 +121,8 @@ export const useChannelsStore = defineStore('channels', () => {
     const transport = selectedTransport.value
     if (transport === 'maxbot' || transport === 'telegram') {
       connectStep.value = 'bot_token'
+    } else if (transport === 'avito') {
+      connectStep.value = 'avito'
     } else if (transport === 'max' || transport === 'tgapi') {
       void startQr()
     } else if (transport === 'webchat') {
@@ -159,6 +168,33 @@ export const useChannelsStore = defineStore('channels', () => {
       closeConnect()
     } catch (e) {
       connectError.value = e instanceof ApiError ? e.detail : 'Ошибка подключения'
+    } finally {
+      connecting.value = false
+    }
+  }
+
+  async function connectAvito() {
+    connectError.value = ''
+    if (!avitoClientId.value.trim() || !avitoClientSecret.value.trim()) {
+      connectError.value = 'Укажите client_id и client_secret приложения Авито'
+      return
+    }
+    connecting.value = true
+    try {
+      const result = await connectAvitoRequest(
+        avitoClientId.value.trim(),
+        avitoClientSecret.value.trim(),
+        channelName.value.trim(),
+        departmentId.value,
+        avitoUserId.value.trim() || null,
+      )
+      const mapped = mapChannel(result.channel)
+      const idx = channels.value.findIndex((c) => c.id === mapped.id)
+      if (idx >= 0) channels.value[idx] = mapped
+      else channels.value.unshift(mapped)
+      closeConnect()
+    } catch (e) {
+      connectError.value = e instanceof ApiError ? e.detail : 'Ошибка подключения Авито'
     } finally {
       connecting.value = false
     }
@@ -313,6 +349,9 @@ export const useChannelsStore = defineStore('channels', () => {
     channelName,
     departmentId,
     botToken,
+    avitoClientId,
+    avitoClientSecret,
+    avitoUserId,
     proxyUrl,
     connecting,
     qrUrl,
@@ -329,6 +368,7 @@ export const useChannelsStore = defineStore('channels', () => {
     pickTransport,
     continueFromDetails,
     connectBot,
+    connectAvito,
     submit2fa,
     updateChannel,
     reconnectChannel,

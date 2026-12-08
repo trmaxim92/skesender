@@ -177,6 +177,25 @@ export async function connectWebchatRequest(name?: string, departmentId?: number
   })
 }
 
+export async function connectAvitoRequest(
+  clientId: string,
+  clientSecret: string,
+  name?: string,
+  departmentId?: number | null,
+  userId?: string | null,
+) {
+  return api<ChannelConnectResult>('/api/channels/avito', {
+    method: 'POST',
+    json: {
+      client_id: clientId,
+      client_secret: clientSecret,
+      user_id: userId || null,
+      name: name || null,
+      department_id: departmentId ?? null,
+    },
+  })
+}
+
 export interface MaxQrStartResponse {
   channel: ApiChannel
   qr_url: string

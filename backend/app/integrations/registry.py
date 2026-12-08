@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from app.integrations.base import ChannelAdapter
+from app.integrations.avito.adapter import AvitoAdapter
 from app.integrations.maxbot.adapter import MaxBotAdapter
 from app.integrations.max_personal.adapter import MaxPersonalAdapter
 from app.integrations.telegram_bot.adapter import TelegramBotAdapter
@@ -15,6 +16,7 @@ _adapters: dict[ChannelTransport, ChannelAdapter] = {
     ChannelTransport.MAX: MaxPersonalAdapter(),
     ChannelTransport.TELEGRAM: TelegramBotAdapter(),
     ChannelTransport.TGAPI: TelegramUserAdapter(),
+    ChannelTransport.AVITO: AvitoAdapter(),
     ChannelTransport.WEBCHAT: WebchatAdapter(),
 }
 

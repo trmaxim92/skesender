@@ -29,6 +29,7 @@ from app.rbac import (
     user_can,
 )
 from app.schemas import (
+    AvitoConnectRequest,
     ChannelConnectResult,
     ChannelEventOut,
     ChannelOut,
@@ -458,6 +459,45 @@ async def connect_telegram(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
     return ChannelConnectResult(channel=to_channel_out(channel), bot=bot_info)
+
+
+@router.post("/avito", response_model=ChannelConnectResult)
+async def connect_avito(
+    body: AvitoConnectRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_permission(ACTION_MANAGE_CHANNELS)),
+) -> ChannelConnectResult:
+    """Connect an Avito account (Messenger + leads). Unlimited accounts allowed."""
+    from app.channel_events import record_channel_event
+
+    adapter = get_adapter(ChannelTransport.AVITO)
+    try:
+        channel, info = await adapter.connect(
+            db,
+            credentials={
+                "client_id": body.client_id.strip(),
+                "client_secret": body.client_secret.strip(),
+                "user_id": (body.user_id or "").strip(),
+            },
+            created_by_id=user.id,
+            name=body.name,
+        )
+        channel.department_id = await _resolve_department_id(db, body.department_id)
+        await db.commit()
+        channel = await _load_channel(db, channel.id)
+        assert channel is not None
+    except IntegrationError as exc:
+        await db.rollback()
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    await record_channel_event(
+        channel.id,
+        kind="connect",
+        message=f"Подключён Авито {channel.identity}",
+        detail="Webhook-подписка Messenger v3 + polling fallback",
+        level="info",
+    )
+    return ChannelConnectResult(channel=to_channel_out(channel), bot=info)
 
 
 @router.post("/max/qr/start", response_model=MaxQrStartResponse)

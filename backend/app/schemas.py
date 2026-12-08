@@ -1,4 +1,4 @@
-﻿from datetime import datetime
+from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
@@ -235,6 +235,17 @@ class MaxBotConnectRequest(BaseModel):
 
 class TelegramConnectRequest(BaseModel):
     token: str = Field(min_length=10)
+    name: str | None = None
+    department_id: int | None = None
+
+
+class AvitoConnectRequest(BaseModel):
+    """Avito Business API application keys (one pair per Avito account)."""
+
+    client_id: str = Field(min_length=3, max_length=200)
+    client_secret: str = Field(min_length=3, max_length=200)
+    # Optional: skip /core/v1/accounts/self when the scope is unavailable.
+    user_id: str | None = Field(default=None, max_length=64)
     name: str | None = None
     department_id: int | None = None
 

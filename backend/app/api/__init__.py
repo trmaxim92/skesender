@@ -25,6 +25,7 @@ from app.api import (
     ws,
 )
 from app.integrations.webchat import api as widget_api
+from app.integrations.avito import api as avito_api
 
 api_router = APIRouter(prefix="/api")
 api_router.include_router(auth.router)
@@ -50,3 +51,4 @@ api_router.include_router(push.router)
 api_router.include_router(notifications.router)
 api_router.include_router(ws.router)
 api_router.include_router(widget_api.router)
+api_router.include_router(avito_api.router)

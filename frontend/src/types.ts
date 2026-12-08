@@ -71,7 +71,7 @@ export const contactOutcomeLabel: Record<ContactCallOutcome, string> = {
 export type FieldType = 'text' | 'textarea' | 'number' | 'phone' | 'select' | 'date' | 'bool' | 'link'
 export type FieldScope = 'client' | 'appeal'
 
-export type ChannelTransport = 'maxbot' | 'max' | 'telegram' | 'tgapi' | 'vk' | 'webchat'
+export type ChannelTransport = 'maxbot' | 'max' | 'telegram' | 'tgapi' | 'avito' | 'vk' | 'webchat'
 
 export type ChannelStatus = 'online' | 'connecting' | 'qr_pending' | 'offline' | 'error'
 
@@ -341,6 +341,7 @@ export const transportLabel: Record<ChannelTransport, string> = {
   max: 'MAX · аккаунт',
   telegram: 'Telegram · бот',
   tgapi: 'Telegram · аккаунт',
+  avito: 'Авито',
   vk: 'ВКонтакте',
   webchat: 'Виджет на сайт',
 }
@@ -351,6 +352,7 @@ export const transportBadge: Record<ChannelTransport, string> = {
   max: 'MAX',
   telegram: 'TG',
   tgapi: 'TG',
+  avito: 'AV',
   vk: 'VK',
   webchat: 'WEB',
 }
@@ -360,6 +362,7 @@ export const transportBadgeClass: Record<ChannelTransport, string> = {
   max: 'bg-max text-white',
   telegram: 'bg-tg text-white',
   tgapi: 'bg-tg text-white',
+  avito: 'bg-avito text-white',
   vk: 'bg-vk text-white',
   webchat: 'bg-brand text-white',
 }
