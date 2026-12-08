@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onMounted, ref, watch } from 'vue'
 import {
   FileText,
   Film,
@@ -12,14 +12,17 @@ import {
   TextQuote,
   X,
 } from 'lucide-vue-next'
-import EmojiPickerPanel, {
-  type EmojiSelectPayload,
-} from '@/components/chats/EmojiPickerPanel.vue'
+import type { EmojiSelectPayload } from '@/components/chats/EmojiPickerPanel.vue'
 import Modal from '@/components/ui/Modal.vue'
 import TemplatePickerModal from '@/components/chats/TemplatePickerModal.vue'
 import { useAuthStore } from '@/stores/auth'
 import type { Template, TemplateGroup } from '@/types'
 import { normalizeSendMode, type SendMode } from '@/utils/composerPrefs'
+
+// Emoji data (~500 KB) is loaded only when the picker is opened for the first time.
+const EmojiPickerPanel = defineAsyncComponent(
+  () => import('@/components/chats/EmojiPickerPanel.vue'),
+)
 
 const auth = useAuthStore()
 
@@ -439,6 +442,7 @@ onMounted(() => {
       @submit.prevent="emit('send')"
     >
       <EmojiPickerPanel
+        v-if="emojiOpen"
         :open="emojiOpen"
         @select="insertEmoji"
         @close="emojiOpen = false"

@@ -73,6 +73,7 @@ watch(
     if (open) void mountPicker()
     else destroyPicker()
   },
+  { immediate: true },
 )
 
 onBeforeUnmount(() => {
