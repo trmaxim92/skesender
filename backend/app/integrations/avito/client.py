@@ -224,36 +224,18 @@ async def upload_image(
         credentials,
         "POST",
         f"/messenger/v1/accounts/{user_id}/uploadImages",
-        files={"file": (filename, data, mime_type or "application/octet-stream")},
+        files={"uploadfile[]": (filename, data, mime_type or "application/octet-stream")},
         timeout=60.0,
     )
+    # Real response is a mapping {image_id: {size: url}}.
+    for key, value in payload.items():
+        if isinstance(value, dict):
+            return str(key)
+    # Older/alternate shape kept as a fallback.
     images = payload.get("images") or []
-    if not images or not isinstance(images[0], dict) or not images[0].get("id"):
-        raise AvitoApiError("Avito: не удалось загрузить изображение")
-    return str(images[0]["id"])
-
-
-async def upload_file(
-    channel_id: int,
-    credentials: dict[str, Any],
-    user_id: str,
-    *,
-    data: bytes,
-    filename: str,
-    mime_type: str | None,
-) -> str:
-    payload = await call(
-        channel_id,
-        credentials,
-        "POST",
-        f"/messenger/v1/accounts/{user_id}/uploadFiles",
-        files={"file": (filename, data, mime_type or "application/octet-stream")},
-        timeout=120.0,
-    )
-    files = payload.get("files") or []
-    if not files or not isinstance(files[0], dict) or not files[0].get("id"):
-        raise AvitoApiError("Avito: не удалось загрузить файл")
-    return str(files[0]["id"])
+    if images and isinstance(images[0], dict) and images[0].get("id"):
+        return str(images[0]["id"])
+    raise AvitoApiError("Avito: не удалось загрузить изображение")
 
 
 async def send_image(
@@ -267,24 +249,8 @@ async def send_image(
         channel_id,
         credentials,
         "POST",
-        f"/messenger/v1/accounts/{user_id}/chats/{chat_id}/messages",
-        json_body={"type": "image", "content": {"image": {"id": image_id}}},
-    )
-
-
-async def send_file(
-    channel_id: int,
-    credentials: dict[str, Any],
-    user_id: str,
-    chat_id: str,
-    file_id: str,
-) -> dict[str, Any]:
-    return await call(
-        channel_id,
-        credentials,
-        "POST",
-        f"/messenger/v1/accounts/{user_id}/chats/{chat_id}/messages",
-        json_body={"type": "file", "content": {"file": {"id": file_id}}},
+        f"/messenger/v1/accounts/{user_id}/chats/{chat_id}/messages/image",
+        json_body={"image_id": image_id},
     )
 
 

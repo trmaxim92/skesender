@@ -44,16 +44,9 @@ class AvitoMailingSender:
                     channel.id, creds, user_id, chat_id, image_id
                 )
             elif media_bytes:
-                file_id = await avito_client.upload_file(
-                    channel.id,
-                    creds,
-                    user_id,
-                    data=media_bytes,
-                    filename=template.media_name or "file",
-                    mime_type=template.mime_type,
-                )
-                payload = await avito_client.send_file(
-                    channel.id, creds, user_id, chat_id, file_id
+                return MailingSendResult(
+                    ok=False,
+                    error="Авито: в рассылке поддерживаются только изображения",
                 )
             if body:
                 text_payload = await avito_client.send_text(

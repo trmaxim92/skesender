@@ -949,11 +949,11 @@ async def send_dialog_message(
                 detail="Reply target not found in this dialog",
             )
         if not reply_target.external_id:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Cannot reply: target message has no provider id",
-            )
-        reply_external_id = reply_target.external_id
+            # The target never reached the provider (e.g. failed upload) —
+            # send as a plain message instead of blocking the operator.
+            reply_target = None
+        else:
+            reply_external_id = reply_target.external_id
 
     caption = (text or "").strip()
     uploads: list[tuple[bytes, str, str | None]] = []

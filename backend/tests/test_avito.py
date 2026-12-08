@@ -70,6 +70,46 @@ def test_message_text_falls_back_to_type_preview() -> None:
     assert _message_text("unknown", {}) == ""
 
 
+def test_avito_upload_image_uses_uploadfile_field(monkeypatch) -> None:
+    import asyncio
+
+    import app.integrations.avito.client as client
+
+    captured: dict = {}
+
+    async def fake_call(channel_id, credentials, method, path, **kwargs):
+        captured.update(path=path, files=kwargs.get("files"))
+        return {"12345.abc": {"1280x960": "https://example/img.png"}}
+
+    monkeypatch.setattr(client, "call", fake_call)
+    image_id = asyncio.run(
+        client.upload_image(
+            1, {}, "9", data=b"img", filename="a.jpg", mime_type="image/jpeg"
+        )
+    )
+    assert image_id == "12345.abc"
+    assert "uploadfile[]" in captured["files"]
+    assert captured["path"].endswith("/uploadImages")
+
+
+def test_avito_send_image_uses_dedicated_endpoint(monkeypatch) -> None:
+    import asyncio
+
+    import app.integrations.avito.client as client
+
+    captured: dict = {}
+
+    async def fake_call(channel_id, credentials, method, path, **kwargs):
+        captured.update(path=path, json_body=kwargs.get("json_body"))
+        return {"id": "m1"}
+
+    monkeypatch.setattr(client, "call", fake_call)
+    payload = asyncio.run(client.send_image(1, {}, "9", "chat-1", "img-1"))
+    assert payload == {"id": "m1"}
+    assert captured["path"].endswith("/chats/chat-1/messages/image")
+    assert captured["json_body"] == {"image_id": "img-1"}
+
+
 def test_outbound_avito_echo_never_opens_new_appeal(monkeypatch) -> None:
     import asyncio
     from types import SimpleNamespace

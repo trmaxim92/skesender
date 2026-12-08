@@ -155,30 +155,19 @@ class AvitoAdapter:
         creds = channel_credentials(channel)
         user_id = str(channel.external_id or "")
         chat_id = dialog.external_chat_id
-        if kind == "image":
-            image_id = await avito_client.upload_image(
-                channel.id,
-                creds,
-                user_id,
-                data=data,
-                filename=filename,
-                mime_type=mime_type,
-            )
-            payload = await avito_client.send_image(
-                channel.id, creds, user_id, chat_id, image_id
-            )
-        else:
-            file_id = await avito_client.upload_file(
-                channel.id,
-                creds,
-                user_id,
-                data=data,
-                filename=filename,
-                mime_type=mime_type,
-            )
-            payload = await avito_client.send_file(
-                channel.id, creds, user_id, chat_id, file_id
-            )
+        if kind != "image":
+            raise IntegrationError("Авито Messenger: отправка файлов не поддерживается, только изображения")
+        image_id = await avito_client.upload_image(
+            channel.id,
+            creds,
+            user_id,
+            data=data,
+            filename=filename,
+            mime_type=mime_type,
+        )
+        payload = await avito_client.send_image(
+            channel.id, creds, user_id, chat_id, image_id
+        )
         if caption:
             # Avito messenger sends caption as a separate text message.
             await avito_client.send_text(channel.id, creds, user_id, chat_id, caption)
