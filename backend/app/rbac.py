@@ -6,7 +6,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.deps import get_current_user
-from app.models import AccessRole, Role, RoleChannel, RolePermission, User, UserChannel
+from app.models import (
+    AccessRole,
+    Channel,
+    Department,
+    Role,
+    RoleDepartment,
+    RolePermission,
+    User,
+    UserDepartment,
+)
 
 # Permission codes
 SECTION_CHATS = "section.chats"
@@ -79,14 +88,13 @@ SYSTEM_ROLE_DEFS: tuple[dict, ...] = (
     {
         "slug": "admin",
         "name": "Админ",
-        "all_channels": True,
+        "all_departments": True,
         "permissions": list(ALL_PERMISSIONS),
     },
     {
         "slug": "operator",
         "name": "Оператор",
-        # Dialog ACL is separate from the Channels settings section.
-        "all_channels": True,
+        "all_departments": True,
         "permissions": [
             SECTION_CHATS,
             SECTION_APPEALS,
@@ -99,7 +107,7 @@ SYSTEM_ROLE_DEFS: tuple[dict, ...] = (
     {
         "slug": "viewer",
         "name": "Наблюдатель",
-        "all_channels": False,
+        "all_departments": False,
         "permissions": [SECTION_CHATS, SECTION_APPEALS, SECTION_CONTACTS, SECTION_KNOWLEDGE],
     },
 )
@@ -128,35 +136,73 @@ def user_is_admin(user: User) -> bool:
     return user.role == Role.ADMIN.value
 
 
-def role_all_channels(user: User) -> bool:
+def role_all_departments(user: User) -> bool:
+    """True when the role sees every department (and therefore every channel)."""
     role = getattr(user, "access_role", None)
     if role is not None:
-        return bool(role.all_channels)
+        return bool(role.all_departments)
     return user.role == Role.ADMIN.value
 
 
-async def accessible_channel_ids(user: User, db: AsyncSession) -> list[int] | None:
-    """None means all channels. Channel ACL comes from the access role."""
-    if role_all_channels(user):
+async def accessible_department_ids(user: User, db: AsyncSession) -> list[int] | None:
+    """None means all departments. Scope comes from the access role."""
+    if role_all_departments(user):
         return None
     role = getattr(user, "access_role", None)
     if role is not None:
-        if "channel_access" in (role.__dict__ or {}):
-            ids = [rc.channel_id for rc in (role.channel_access or [])]
-        else:
-            result = await db.execute(
-                select(RoleChannel.channel_id).where(RoleChannel.role_id == role.id)
-            )
-            ids = list(result.scalars().all())
-        if ids:
-            return ids
-    # Legacy fallback: per-user ACL (until migrated to role)
-    if "channel_access" not in (user.__dict__ or {}):
+        if "department_access" in (role.__dict__ or {}):
+            return [rd.department_id for rd in (role.department_access or [])]
         result = await db.execute(
-            select(UserChannel.channel_id).where(UserChannel.user_id == user.id)
+            select(RoleDepartment.department_id).where(RoleDepartment.role_id == role.id)
         )
         return list(result.scalars().all())
-    return [uc.channel_id for uc in (user.channel_access or [])]
+    # Legacy fallback for users without an access role: personal memberships.
+    if "department_memberships" not in (user.__dict__ or {}):
+        result = await db.execute(
+            select(UserDepartment.department_id).where(UserDepartment.user_id == user.id)
+        )
+        return list(result.scalars().all())
+    return [m.department_id for m in (user.department_memberships or [])]
+
+
+async def accessible_channel_ids(user: User, db: AsyncSession) -> list[int] | None:
+    """None means all channels. Channels are visible via their department."""
+    dept_ids = await accessible_department_ids(user, db)
+    if dept_ids is None:
+        return None
+    if not dept_ids:
+        return []
+    result = await db.execute(select(Channel.id).where(Channel.department_id.in_(dept_ids)))
+    return list(result.scalars().all())
+
+
+async def sync_user_departments(db: AsyncSession, user: User, role: AccessRole | None) -> None:
+    """Keep routing memberships aligned with the role's visibility scope."""
+    if role is not None and role.all_departments:
+        department_ids = list(
+            (
+                await db.execute(select(Department.id).where(Department.is_active.is_(True)))
+            ).scalars().all()
+        )
+    elif role is not None:
+        if "department_access" in (role.__dict__ or {}):
+            department_ids = [rd.department_id for rd in (role.department_access or [])]
+        else:
+            department_ids = list(
+                (
+                    await db.execute(
+                        select(RoleDepartment.department_id).where(
+                            RoleDepartment.role_id == role.id
+                        )
+                    )
+                ).scalars().all()
+            )
+    else:
+        return
+    await db.execute(delete(UserDepartment).where(UserDepartment.user_id == user.id))
+    await db.flush()
+    for department_id in set(department_ids):
+        db.add(UserDepartment(user_id=user.id, department_id=department_id))
 
 
 async def load_user_rbac(db: AsyncSession, user: User) -> User:
@@ -164,8 +210,7 @@ async def load_user_rbac(db: AsyncSession, user: User) -> User:
         select(User)
         .options(
             selectinload(User.access_role).selectinload(AccessRole.permissions),
-            selectinload(User.access_role).selectinload(AccessRole.channel_access),
-            selectinload(User.channel_access),
+            selectinload(User.access_role).selectinload(AccessRole.department_access),
             selectinload(User.department_memberships),
             selectinload(User.presence_status),
         )
@@ -204,15 +249,15 @@ async def seed_access_roles(session: AsyncSession) -> dict[str, AccessRole]:
                 name=spec["name"],
                 slug=spec["slug"],
                 is_system=True,
-                all_channels=spec["all_channels"],
+                all_departments=spec["all_departments"],
             )
             session.add(role)
             await session.flush()
             for code in spec["permissions"]:
                 session.add(RolePermission(role_id=role.id, code=code))
         else:
-            # Keep all_channels in sync with system role defs (operator: True).
-            role.all_channels = bool(spec["all_channels"])
+            # Keep the system role visibility scope in sync with its definition.
+            role.all_departments = bool(spec["all_departments"])
             existing = (
                 await session.execute(
                     select(RolePermission.code).where(RolePermission.role_id == role.id)

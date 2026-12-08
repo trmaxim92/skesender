@@ -1,6 +1,5 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
-import { listChannelsRequest, mapChannel } from '@/api/auth'
 import {
   createRoleRequest,
   createUserRequest,
@@ -15,14 +14,15 @@ import {
   updateRoleRequest,
   updateUserRequest,
 } from '@/api/cabinet'
+import { listDepartmentsRequest, mapDepartment } from '@/api/settings'
 import { ApiError } from '@/api/client'
-import type { AccessRole, Channel, PermissionCatalogItem, PermissionCode, User } from '@/types'
+import type { AccessRole, Department, PermissionCatalogItem, PermissionCode, User } from '@/types'
 
 export const useEmployeesStore = defineStore('employees', () => {
   const employees = ref<User[]>([])
   const roles = ref<AccessRole[]>([])
   const catalog = ref<PermissionCatalogItem[]>([])
-  const allChannels = ref<Channel[]>([])
+  const departments = ref<Department[]>([])
   const loading = ref(false)
   const error = ref('')
 
@@ -41,14 +41,14 @@ export const useEmployeesStore = defineStore('employees', () => {
 
   async function fetchRoles() {
     try {
-      const [roleList, permList, channels] = await Promise.all([
+      const [roleList, permList, deptList] = await Promise.all([
         listRolesRequest(),
         listPermissionCatalogRequest(),
-        listChannelsRequest(),
+        listDepartmentsRequest(),
       ])
       roles.value = roleList.map(mapApiRole)
       catalog.value = mapPermissionCatalog(permList)
-      allChannels.value = channels.map(mapChannel)
+      departments.value = deptList.map(mapDepartment)
     } catch (e) {
       error.value = e instanceof ApiError ? e.detail : 'Не удалось загрузить роли'
     }
@@ -59,8 +59,6 @@ export const useEmployeesStore = defineStore('employees', () => {
     email: string
     password: string
     accessRoleId: number
-    channelIds: number[]
-    departmentIds?: number[]
   }) {
     try {
       const created = await createUserRequest({
@@ -68,8 +66,6 @@ export const useEmployeesStore = defineStore('employees', () => {
         email: payload.email,
         password: payload.password,
         access_role_id: payload.accessRoleId,
-        channel_ids: payload.channelIds,
-        department_ids: payload.departmentIds ?? [],
       })
       employees.value.push(mapApiUser(created))
       return true
@@ -83,8 +79,6 @@ export const useEmployeesStore = defineStore('employees', () => {
     id: number,
     payload: {
       accessRoleId?: number
-      channelIds?: number[]
-      departmentIds?: number[]
       isActive?: boolean
       name?: string
       email?: string
@@ -97,8 +91,6 @@ export const useEmployeesStore = defineStore('employees', () => {
         email: payload.email,
         password: payload.password,
         access_role_id: payload.accessRoleId,
-        channel_ids: payload.channelIds,
-        department_ids: payload.departmentIds,
         is_active: payload.isActive,
       })
       const mapped = mapApiUser(updated)
@@ -128,16 +120,16 @@ export const useEmployeesStore = defineStore('employees', () => {
     id?: number
     name: string
     permissions: PermissionCode[]
-    allChannels: boolean
-    channelIds?: number[]
+    allDepartments: boolean
+    departmentIds?: number[]
   }) {
     try {
       if (payload.id) {
         const updated = await updateRoleRequest(payload.id, {
           name: payload.name,
           permissions: payload.permissions,
-          all_channels: payload.allChannels,
-          channel_ids: payload.allChannels ? [] : (payload.channelIds ?? []),
+          all_departments: payload.allDepartments,
+          department_ids: payload.allDepartments ? [] : (payload.departmentIds ?? []),
         })
         const mapped = mapApiRole(updated)
         const idx = roles.value.findIndex((r) => r.id === mapped.id)
@@ -147,8 +139,8 @@ export const useEmployeesStore = defineStore('employees', () => {
         const created = await createRoleRequest({
           name: payload.name,
           permissions: payload.permissions,
-          all_channels: payload.allChannels,
-          channel_ids: payload.allChannels ? [] : (payload.channelIds ?? []),
+          all_departments: payload.allDepartments,
+          department_ids: payload.allDepartments ? [] : (payload.departmentIds ?? []),
         })
         roles.value.push(mapApiRole(created))
       }
@@ -174,7 +166,7 @@ export const useEmployeesStore = defineStore('employees', () => {
     employees,
     roles,
     catalog,
-    allChannels,
+    departments,
     loading,
     error,
     fetchEmployees,

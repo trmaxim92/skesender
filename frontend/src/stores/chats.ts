@@ -576,15 +576,7 @@ export const useChatsStore = defineStore('chats', () => {
     try {
       const list = await listUsersRequest()
       operators.value = list
-        .map((u) =>
-          mapApiUser({
-            ...u,
-            permissions: (u as { permissions?: string[] }).permissions,
-            all_channels: (u as { all_channels?: boolean }).all_channels,
-            channel_ids: (u as { channel_ids?: number[] }).channel_ids,
-            department_ids: u.department_ids,
-          }),
-        )
+        .map((u) => mapApiUser(u))
         .filter(
           (u) =>
             u.permissions?.includes('action.write') ||

@@ -14,9 +14,8 @@ from app.models import (
     FieldScope,
     FieldType,
     User,
-    UserDepartment,
 )
-from app.rbac import role_all_channels
+from app.rbac import accessible_department_ids
 
 
 SYSTEM_CLIENT_FIELDS: tuple[tuple[str, str, str, int], ...] = (
@@ -88,18 +87,6 @@ async def backfill_department_ids(session: AsyncSession, dept: Department) -> No
     await session.execute(
         update(Dialog).where(Dialog.department_id.is_(None)).values(department_id=dept.id)
     )
-
-
-async def accessible_department_ids(user: User, db: AsyncSession) -> list[int] | None:
-    """None means all departments (admin / all_channels)."""
-    if role_all_channels(user):
-        return None
-    if "department_memberships" not in (user.__dict__ or {}):
-        result = await db.execute(
-            select(UserDepartment.department_id).where(UserDepartment.user_id == user.id)
-        )
-        return list(result.scalars().all())
-    return [m.department_id for m in (user.department_memberships or [])]
 
 
 async def ensure_department_access(

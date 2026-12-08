@@ -89,8 +89,7 @@ export interface User {
   accessRoleId?: number | null
   roleName?: string | null
   permissions: PermissionCode[]
-  allChannels: boolean
-  channelIds: number[]
+  allDepartments: boolean
   departmentIds: number[]
   isActive?: boolean
   presenceStatusId?: number | null
@@ -167,9 +166,9 @@ export interface AccessRole {
   name: string
   slug: string
   isSystem: boolean
-  allChannels: boolean
+  allDepartments: boolean
   permissions: PermissionCode[]
-  channelIds: number[]
+  departmentIds: number[]
   createdAt: string
 }
 

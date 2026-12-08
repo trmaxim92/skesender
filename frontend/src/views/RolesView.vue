@@ -9,28 +9,28 @@ const roleEditorOpen = ref(false)
 const editingRoleId = ref<number | null>(null)
 const roleName = ref('')
 const rolePerms = ref<PermissionCode[]>([])
-const roleAllChannels = ref(false)
-const roleChannelIds = ref<number[]>([])
+const roleAllDepartments = ref(true)
+const roleDepartmentIds = ref<number[]>([])
 const roleSaving = ref(false)
 
-const emptyChannelAclWarn = computed(
-  () => roleEditorOpen.value && !roleAllChannels.value && roleChannelIds.value.length === 0,
+const emptyDepartmentScopeWarn = computed(
+  () => roleEditorOpen.value && !roleAllDepartments.value && roleDepartmentIds.value.length === 0,
 )
 
 onMounted(() => {
   void employees.fetchRoles()
 })
 
-watch(roleAllChannels, (all) => {
-  if (all) roleChannelIds.value = []
+watch(roleAllDepartments, (all) => {
+  if (all) roleDepartmentIds.value = []
 })
 
 function openCreateRole() {
   editingRoleId.value = null
   roleName.value = ''
   rolePerms.value = ['section.chats', 'section.appeals', 'section.knowledge', 'action.write']
-  roleAllChannels.value = true
-  roleChannelIds.value = []
+  roleAllDepartments.value = true
+  roleDepartmentIds.value = []
   roleEditorOpen.value = true
 }
 
@@ -38,8 +38,8 @@ function openEditRole(role: AccessRole) {
   editingRoleId.value = role.id
   roleName.value = role.name
   rolePerms.value = [...role.permissions]
-  roleAllChannels.value = role.allChannels
-  roleChannelIds.value = [...(role.channelIds ?? [])]
+  roleAllDepartments.value = role.allDepartments
+  roleDepartmentIds.value = [...(role.departmentIds ?? [])]
   roleEditorOpen.value = true
 }
 
@@ -51,17 +51,17 @@ function togglePerm(code: PermissionCode) {
   }
 }
 
-function toggleChannel(id: number) {
-  if (roleChannelIds.value.includes(id)) {
-    roleChannelIds.value = roleChannelIds.value.filter((x) => x !== id)
+function toggleDepartment(id: number) {
+  if (roleDepartmentIds.value.includes(id)) {
+    roleDepartmentIds.value = roleDepartmentIds.value.filter((x) => x !== id)
   } else {
-    roleChannelIds.value = [...roleChannelIds.value, id]
+    roleDepartmentIds.value = [...roleDepartmentIds.value, id]
   }
 }
 
-function channelNames(ids: number[]) {
+function departmentNames(ids: number[]) {
   return ids
-    .map((id) => employees.allChannels.find((c) => c.id === id)?.name)
+    .map((id) => employees.departments.find((d) => d.id === id)?.name)
     .filter(Boolean)
     .join(', ')
 }
@@ -73,8 +73,8 @@ async function saveRole() {
     id: editingRoleId.value ?? undefined,
     name: roleName.value.trim(),
     permissions: rolePerms.value,
-    allChannels: roleAllChannels.value,
-    channelIds: roleChannelIds.value,
+    allDepartments: roleAllDepartments.value,
+    departmentIds: roleDepartmentIds.value,
   })
   roleSaving.value = false
   if (ok) roleEditorOpen.value = false
@@ -106,13 +106,13 @@ async function saveRole() {
             <h3 class="text-sm font-semibold">{{ r.name }}</h3>
             <p class="text-[11px] text-muted">
               {{ r.isSystem ? 'Системная' : 'Пользовательская' }}
-              · диалоги:
+              · видит:
               {{
-                r.allChannels
-                  ? 'все каналы'
-                  : channelNames(r.channelIds).length
-                    ? channelNames(r.channelIds)
-                    : 'каналы не выбраны'
+                r.allDepartments
+                  ? 'все отделы'
+                  : departmentNames(r.departmentIds).length
+                    ? departmentNames(r.departmentIds)
+                    : 'отделы не выбраны'
               }}
             </p>
           </div>
@@ -161,31 +161,32 @@ async function saveRole() {
           class="mb-3 w-full rounded-xl border border-line bg-surface px-3 py-2 text-sm outline-none"
         />
         <div class="mb-3 rounded-xl border border-line bg-surface p-3">
-          <div class="mb-1 text-xs font-semibold text-muted">Доступ к диалогам в каналах</div>
+          <div class="mb-1 text-xs font-semibold text-muted">Что видит роль</div>
           <p class="mb-2 text-[11px] text-muted">
-            Это не раздел настроек «Каналы». Здесь — какие чаты видит сотрудник.
+            Чаты и обращения видны по отделам — каналы отдела подключаются автоматически.
+            Например, «Отдел продаж» не увидит новые обращения в «Поддержке».
           </p>
           <label class="mb-2 flex items-center gap-2 text-sm">
-            <input v-model="roleAllChannels" type="checkbox" />
-            Доступ ко всем каналам
+            <input v-model="roleAllDepartments" type="checkbox" />
+            Все отделы
           </label>
-          <div v-if="!roleAllChannels" class="flex flex-wrap gap-2">
+          <div v-if="!roleAllDepartments" class="flex flex-wrap gap-2">
             <label
-              v-for="ch in employees.allChannels"
-              :key="ch.id"
+              v-for="d in employees.departments"
+              :key="d.id"
               class="inline-flex items-center gap-1.5 rounded-lg border border-line bg-panel px-2.5 py-1.5 text-xs"
             >
               <input
                 type="checkbox"
-                :checked="roleChannelIds.includes(ch.id)"
-                @change="toggleChannel(ch.id)"
+                :checked="roleDepartmentIds.includes(d.id)"
+                @change="toggleDepartment(d.id)"
               />
-              {{ ch.name }}
+              {{ d.name }}
             </label>
-            <span v-if="!employees.allChannels.length" class="text-xs text-muted">Нет каналов</span>
+            <span v-if="!employees.departments.length" class="text-xs text-muted">Нет отделов</span>
           </div>
-          <p v-if="emptyChannelAclWarn" class="mt-2 text-xs text-danger">
-            Операторы с этой ролью не увидят ни одного чата — включите «все каналы» или выберите каналы.
+          <p v-if="emptyDepartmentScopeWarn" class="mt-2 text-xs text-danger">
+            Выберите хотя бы один отдел — иначе роль не увидит ни чатов, ни обращений.
           </p>
         </div>
         <div class="mb-4 max-h-48 space-y-1.5 overflow-auto">

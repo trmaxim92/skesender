@@ -20,8 +20,6 @@ from app.models import (
     Role,
     TemplateCategory,
     User,
-    UserChannel,
-    UserDepartment,
 )
 from app.rbac import (
     ACTION_MANAGE_USERS,
@@ -29,7 +27,8 @@ from app.rbac import (
     SECTION_EMPLOYEES,
     load_user_rbac,
     require_permission,
-    role_all_channels,
+    role_all_departments,
+    sync_user_departments,
     user_can,
     user_is_admin,
     user_permissions,
@@ -47,8 +46,7 @@ async def _load_user(db: AsyncSession, user_id: int) -> User | None:
         select(User)
         .options(
             selectinload(User.access_role).selectinload(AccessRole.permissions),
-            selectinload(User.access_role).selectinload(AccessRole.channel_access),
-            selectinload(User.channel_access),
+            selectinload(User.access_role).selectinload(AccessRole.department_access),
             selectinload(User.department_memberships),
         )
         .where(User.id == user_id)
@@ -60,14 +58,17 @@ async def _load_role_for_grant(db: AsyncSession, role_id: int) -> AccessRole | N
     return (
         await db.execute(
             select(AccessRole)
-            .options(selectinload(AccessRole.permissions))
+            .options(
+                selectinload(AccessRole.permissions),
+                selectinload(AccessRole.department_access),
+            )
             .where(AccessRole.id == role_id)
         )
     ).scalar_one_or_none()
 
 
 def _ensure_can_grant_role(actor: User, role_row: AccessRole | None) -> None:
-    """Non-admins cannot escalate: no admin role, no rights/channels they lack."""
+    """Non-admins cannot escalate: no admin role, no rights/scopes they lack."""
     if role_row is None or user_is_admin(actor):
         return
     if role_row.slug == Role.ADMIN.value:
@@ -75,10 +76,10 @@ def _ensure_can_grant_role(actor: User, role_row: AccessRole | None) -> None:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Только администратор может назначать администраторов",
         )
-    if role_row.all_channels and not role_all_channels(actor):
+    if role_row.all_departments and not role_all_departments(actor):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Нельзя выдать роль с доступом ко всем каналам",
+            detail="Нельзя выдать роль с доступом ко всем отделам",
         )
     extra = {p.code for p in (role_row.permissions or [])} - user_permissions(actor)
     if extra:
@@ -86,20 +87,6 @@ def _ensure_can_grant_role(actor: User, role_row: AccessRole | None) -> None:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Нельзя выдать права, которых нет у вас",
         )
-
-
-async def _set_channels(db: AsyncSession, user_id: int, channel_ids: list[int]) -> None:
-    await db.execute(delete(UserChannel).where(UserChannel.user_id == user_id))
-    await db.flush()
-    for cid in set(channel_ids):
-        db.add(UserChannel(user_id=user_id, channel_id=cid))
-
-
-async def _set_departments(db: AsyncSession, user_id: int, department_ids: list[int]) -> None:
-    await db.execute(delete(UserDepartment).where(UserDepartment.user_id == user_id))
-    await db.flush()
-    for did in set(department_ids):
-        db.add(UserDepartment(user_id=user_id, department_id=did))
 
 
 @router.get("", response_model=list[UserOut])
@@ -118,8 +105,7 @@ async def list_users(
         select(User)
         .options(
             selectinload(User.access_role).selectinload(AccessRole.permissions),
-            selectinload(User.access_role).selectinload(AccessRole.channel_access),
-            selectinload(User.channel_access),
+            selectinload(User.access_role).selectinload(AccessRole.department_access),
             selectinload(User.department_memberships),
         )
         .order_by(User.id.asc())
@@ -150,7 +136,10 @@ async def create_user(
         role_row = (
             await db.execute(
                 select(AccessRole)
-                .options(selectinload(AccessRole.permissions))
+                .options(
+                    selectinload(AccessRole.permissions),
+                    selectinload(AccessRole.department_access),
+                )
                 .where(AccessRole.slug == legacy_role)
             )
         ).scalar_one_or_none()
@@ -174,8 +163,7 @@ async def create_user(
     )
     db.add(user)
     await db.flush()
-    await _set_channels(db, user.id, body.channel_ids)
-    await _set_departments(db, user.id, body.department_ids)
+    await sync_user_departments(db, user, role_row)
     await db.commit()
     loaded = await _load_user(db, user.id)
     assert loaded is not None
@@ -199,6 +187,7 @@ async def update_user(
         )
 
     revoke_sessions = False
+    granted_role: AccessRole | None = None
     if body.name is not None:
         user.name = body.name.strip()
     if body.email is not None:
@@ -216,6 +205,7 @@ async def update_user(
             raise HTTPException(status_code=400, detail="Cannot demote yourself")
         _ensure_can_grant_role(current, role_row)
         user.access_role_id = role_row.id
+        granted_role = role_row
         if role_row.slug in {Role.ADMIN.value, Role.OPERATOR.value, Role.VIEWER.value}:
             user.role = role_row.slug
     elif body.role is not None:
@@ -231,6 +221,7 @@ async def update_user(
         if role_row is not None:
             _ensure_can_grant_role(current, role_row)
             user.access_role_id = role_row.id
+            granted_role = role_row
         elif not user_is_admin(current):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
@@ -253,10 +244,8 @@ async def update_user(
         user.password_hash = hash_password(body.password)
         user.token_version = int(user.token_version or 0) + 1
         revoke_sessions = True
-    if body.channel_ids is not None:
-        await _set_channels(db, user.id, body.channel_ids)
-    if body.department_ids is not None:
-        await _set_departments(db, user.id, body.department_ids)
+    if granted_role is not None:
+        await sync_user_departments(db, user, granted_role)
 
     await db.commit()
     if revoke_sessions:

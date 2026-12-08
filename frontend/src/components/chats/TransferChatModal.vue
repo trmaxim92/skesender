@@ -31,7 +31,7 @@ const managers = computed(() => {
   const deptId = props.departmentId
   if (deptId == null) return props.operators
   return props.operators.filter(
-    (u) => u.allChannels || (u.departmentIds ?? []).includes(deptId),
+    (u) => u.allDepartments || (u.departmentIds ?? []).includes(deptId),
   )
 })
 

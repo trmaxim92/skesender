@@ -9,14 +9,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.db import get_db
-from app.models import AccessRole, RoleChannel, RolePermission, User
+from app.models import AccessRole, RoleDepartment, RolePermission, User
 from app.rbac import (
     ACTION_MANAGE_USERS,
     ALL_PERMISSIONS,
     SECTION_LABELS,
-    accessible_channel_ids,
+    accessible_department_ids,
     require_permission,
-    role_all_channels,
+    role_all_departments,
+    sync_user_departments,
     user_is_admin,
     user_permissions,
 )
@@ -43,9 +44,13 @@ def _role_out(role: AccessRole) -> AccessRoleOut:
         name=role.name,
         slug=role.slug,
         is_system=role.is_system,
-        all_channels=role.all_channels,
+        all_departments=role.all_departments,
         permissions=sorted({p.code for p in (role.permissions or [])}),
-        channel_ids=[] if role.all_channels else [rc.channel_id for rc in (role.channel_access or [])],
+        department_ids=(
+            []
+            if role.all_departments
+            else [rd.department_id for rd in (role.department_access or [])]
+        ),
         created_at=role.created_at,
     )
 
@@ -56,18 +61,29 @@ async def _load_role(db: AsyncSession, role_id: int) -> AccessRole | None:
             select(AccessRole)
             .options(
                 selectinload(AccessRole.permissions),
-                selectinload(AccessRole.channel_access),
+                selectinload(AccessRole.department_access),
             )
             .where(AccessRole.id == role_id)
         )
     ).scalar_one_or_none()
 
 
-async def _set_role_channels(db: AsyncSession, role_id: int, channel_ids: list[int]) -> None:
-    await db.execute(delete(RoleChannel).where(RoleChannel.role_id == role_id))
+async def _set_role_departments(
+    db: AsyncSession, role_id: int, department_ids: list[int]
+) -> None:
+    await db.execute(delete(RoleDepartment).where(RoleDepartment.role_id == role_id))
     await db.flush()
-    for cid in set(channel_ids):
-        db.add(RoleChannel(role_id=role_id, channel_id=cid))
+    for department_id in set(department_ids):
+        db.add(RoleDepartment(role_id=role_id, department_id=department_id))
+
+
+async def _sync_role_users(db: AsyncSession, role: AccessRole) -> None:
+    """Visited users inherit the role's departments as routing memberships."""
+    users = (
+        await db.execute(select(User).where(User.access_role_id == role.id))
+    ).scalars().all()
+    for user in users:
+        await sync_user_departments(db, user, role)
 
 
 async def _assert_role_within_actor(
@@ -76,10 +92,10 @@ async def _assert_role_within_actor(
     *,
     role: AccessRole | None = None,
     codes: set[str] | None = None,
-    all_channels: bool | None = None,
-    channel_ids: list[int] | None = None,
+    all_departments: bool | None = None,
+    department_ids: list[int] | None = None,
 ) -> None:
-    """Non-admins may not edit system roles or grant rights/channels they lack."""
+    """Non-admins may not edit system roles or grant scopes/rights they lack."""
     if user_is_admin(actor):
         return
     if role is not None and role.is_system:
@@ -92,17 +108,17 @@ async def _assert_role_within_actor(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Нельзя выдать права, которых нет у вас",
         )
-    if all_channels and not role_all_channels(actor):
+    if all_departments and not role_all_departments(actor):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Нельзя выдать доступ ко всем каналам",
+            detail="Нельзя выдать доступ ко всем отделам",
         )
-    if channel_ids:
-        allowed = await accessible_channel_ids(actor, db)
-        if allowed is not None and not set(channel_ids).issubset(set(allowed)):
+    if department_ids:
+        allowed = await accessible_department_ids(actor, db)
+        if allowed is not None and not set(department_ids).issubset(set(allowed)):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
-                detail="Нельзя выдать доступ к недоступным вам каналам",
+                detail="Нельзя выдать доступ к недоступным вам отделам",
             )
 
 
@@ -122,7 +138,7 @@ async def list_roles(
         select(AccessRole)
         .options(
             selectinload(AccessRole.permissions),
-            selectinload(AccessRole.channel_access),
+            selectinload(AccessRole.department_access),
         )
         .order_by(AccessRole.id.asc())
     )
@@ -148,21 +164,21 @@ async def create_role(
         db,
         current,
         codes=codes,
-        all_channels=body.all_channels,
-        channel_ids=body.channel_ids,
+        all_departments=body.all_departments,
+        department_ids=body.department_ids,
     )
     role = AccessRole(
         name=name,
         slug=slug,
         is_system=False,
-        all_channels=body.all_channels,
+        all_departments=body.all_departments,
     )
     db.add(role)
     await db.flush()
     for code in codes:
         db.add(RolePermission(role_id=role.id, code=code))
-    if not body.all_channels and body.channel_ids:
-        await _set_role_channels(db, role.id, body.channel_ids)
+    if not body.all_departments and body.department_ids:
+        await _set_role_departments(db, role.id, body.department_ids)
     await db.commit()
     loaded = await _load_role(db, role.id)
     assert loaded is not None
@@ -190,8 +206,8 @@ async def update_role(
         current,
         role=role,
         codes=codes,
-        all_channels=bool(body.all_channels),
-        channel_ids=body.channel_ids,
+        all_departments=body.all_departments,
+        department_ids=body.department_ids,
     )
 
     if body.name is not None:
@@ -199,18 +215,22 @@ async def update_role(
         if not name:
             raise HTTPException(status_code=400, detail="Укажите название роли")
         role.name = name
-    if body.all_channels is not None:
-        role.all_channels = body.all_channels
-        if body.all_channels:
-            await _set_role_channels(db, role.id, [])
+    if body.all_departments is not None:
+        role.all_departments = body.all_departments
+        if body.all_departments:
+            await _set_role_departments(db, role.id, [])
     if codes is not None:
         await db.execute(delete(RolePermission).where(RolePermission.role_id == role.id))
         await db.flush()
         for code in codes:
             db.add(RolePermission(role_id=role.id, code=code))
-    if body.channel_ids is not None and not (body.all_channels if body.all_channels is not None else role.all_channels):
-        await _set_role_channels(db, role.id, body.channel_ids)
+    if body.department_ids is not None and not role.all_departments:
+        await _set_role_departments(db, role.id, body.department_ids)
+    await db.flush()
 
+    loaded = await _load_role(db, role_id)
+    assert loaded is not None
+    await _sync_role_users(db, loaded)
     await db.commit()
     loaded = await _load_role(db, role_id)
     assert loaded is not None

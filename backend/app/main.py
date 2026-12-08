@@ -22,6 +22,43 @@ async def ensure_schema() -> None:
     # (see backend/alembic). Stamp existing DBs: `alembic stamp 0001_baseline`.
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+        # Roles moved from channel scope to department scope. The legacy
+        # role_channels ACL is converted once, when the new column is added.
+        had_role_scope = (
+            await conn.execute(
+                text(
+                    "SELECT 1 FROM information_schema.columns "
+                    "WHERE table_name = 'access_roles' AND column_name = 'all_departments'"
+                )
+            )
+        ).scalar_one_or_none()
+        await conn.execute(
+            text(
+                "ALTER TABLE access_roles ADD COLUMN IF NOT EXISTS "
+                "all_departments BOOLEAN NOT NULL DEFAULT TRUE"
+            )
+        )
+        if not had_role_scope:
+            try:
+                async with conn.begin_nested():
+                    await conn.execute(
+                        text("UPDATE access_roles SET all_departments = all_channels")
+                    )
+                    await conn.execute(
+                        text(
+                            "INSERT INTO role_departments (role_id, department_id) "
+                            "SELECT DISTINCT rc.role_id, c.department_id "
+                            "FROM role_channels rc "
+                            "JOIN channels c ON c.id = rc.channel_id "
+                            "JOIN access_roles r ON r.id = rc.role_id "
+                            "WHERE c.department_id IS NOT NULL AND r.all_channels = FALSE "
+                            "AND NOT EXISTS ("
+                            "SELECT 1 FROM role_departments rd WHERE rd.role_id = rc.role_id"
+                            ")"
+                        )
+                    )
+            except Exception:
+                logger.warning("Legacy role scope migration skipped (fresh database)")
         await conn.execute(
             text("ALTER TABLE channels ADD COLUMN IF NOT EXISTS poll_marker BIGINT")
         )

@@ -10,8 +10,7 @@ interface ApiUser {
   access_role_id?: number | null
   role_name?: string | null
   permissions?: string[]
-  all_channels?: boolean
-  channel_ids?: number[]
+  all_departments?: boolean
   department_ids?: number[]
   presence_status_id?: number | null
   presence_status?: {
@@ -67,8 +66,7 @@ export function mapUser(u: ApiUser): User {
     accessRoleId: u.access_role_id ?? null,
     roleName: u.role_name ?? null,
     permissions: (u.permissions ?? []) as PermissionCode[],
-    allChannels: !!u.all_channels,
-    channelIds: u.channel_ids ?? [],
+    allDepartments: !!u.all_departments,
     departmentIds: u.department_ids ?? [],
     isActive: u.is_active,
     presenceStatusId: u.presence_status_id ?? null,

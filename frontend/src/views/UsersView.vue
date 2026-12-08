@@ -4,19 +4,16 @@ import { Pencil, Trash2 } from 'lucide-vue-next'
 import Modal from '@/components/ui/Modal.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useEmployeesStore } from '@/stores/employees'
-import { listDepartmentsRequest, mapDepartment } from '@/api/settings'
-import type { Department, User } from '@/types'
+import type { User } from '@/types'
 
 const auth = useAuthStore()
 const employees = useEmployeesStore()
-const departments = ref<Department[]>([])
 const canManageUsers = computed(() => auth.can('action.manage_users'))
 
 const name = ref('')
 const email = ref('')
 const password = ref('demo')
 const accessRoleId = ref<number | null>(null)
-const departmentIds = ref<number[]>([])
 const saving = ref(false)
 
 const editOpen = ref(false)
@@ -26,7 +23,6 @@ const editName = ref('')
 const editEmail = ref('')
 const editPassword = ref('')
 const editRoleId = ref<number | null>(null)
-const editDepartmentIds = ref<number[]>([])
 const editActive = ref(true)
 
 const deleteOpen = ref(false)
@@ -36,32 +32,11 @@ const deleteError = ref('')
 
 onMounted(async () => {
   await Promise.all([employees.fetchEmployees(), employees.fetchRoles()])
-  try {
-    departments.value = (await listDepartmentsRequest()).map(mapDepartment)
-  } catch {
-    departments.value = []
-  }
   if (!accessRoleId.value && employees.roles.length) {
     const op = employees.roles.find((r) => r.slug === 'operator') ?? employees.roles[0]
     accessRoleId.value = op.id
   }
 })
-
-function toggleDepartment(id: number) {
-  if (departmentIds.value.includes(id)) {
-    departmentIds.value = departmentIds.value.filter((x) => x !== id)
-  } else {
-    departmentIds.value = [...departmentIds.value, id]
-  }
-}
-
-function toggleEditDepartment(id: number) {
-  if (editDepartmentIds.value.includes(id)) {
-    editDepartmentIds.value = editDepartmentIds.value.filter((x) => x !== id)
-  } else {
-    editDepartmentIds.value = [...editDepartmentIds.value, id]
-  }
-}
 
 async function add() {
   if (!name.value.trim() || !email.value.trim() || !password.value || !accessRoleId.value) return
@@ -71,15 +46,12 @@ async function add() {
     email: email.value.trim(),
     password: password.value,
     accessRoleId: accessRoleId.value,
-    channelIds: [],
-    departmentIds: departmentIds.value,
   })
   saving.value = false
   if (!ok) return
   name.value = ''
   email.value = ''
   password.value = 'demo'
-  departmentIds.value = []
 }
 
 function openEdit(user: User) {
@@ -88,7 +60,6 @@ function openEdit(user: User) {
   editEmail.value = user.email
   editPassword.value = ''
   editRoleId.value = user.accessRoleId ?? null
-  editDepartmentIds.value = [...(user.departmentIds ?? [])]
   editActive.value = user.isActive !== false
   editOpen.value = true
   employees.error = ''
@@ -107,14 +78,12 @@ async function saveEdit() {
     name: string
     email: string
     accessRoleId: number
-    departmentIds: number[]
     isActive: boolean
     password?: string
   } = {
     name: editName.value.trim(),
     email: editEmail.value.trim(),
     accessRoleId: editRoleId.value,
-    departmentIds: editDepartmentIds.value,
     isActive: editActive.value,
   }
   if (editPassword.value.trim()) {
@@ -155,22 +124,13 @@ async function confirmDelete() {
   deleteUser.value = null
 }
 
-function roleChannelLabel(user: { accessRoleId?: number | null }) {
+function roleScopeLabel(user: { accessRoleId?: number | null }) {
   const role = employees.roles.find((r) => r.id === user.accessRoleId)
   if (!role) return '—'
-  if (role.allChannels) return 'Все каналы (из роли)'
-  if (!role.channelIds?.length) return 'Каналы роли не заданы'
-  return role.channelIds
-    .map((id) => employees.allChannels.find((c) => c.id === id)?.name)
-    .filter(Boolean)
-    .join(', ')
-}
-
-function departmentLabel(user: User) {
-  const ids = user.departmentIds ?? []
-  if (!ids.length) return '—'
-  return ids
-    .map((id) => departments.value.find((d) => d.id === id)?.name)
+  if (role.allDepartments) return 'Все отделы'
+  if (!role.departmentIds?.length) return 'Отделы роли не заданы'
+  return role.departmentIds
+    .map((id) => employees.departments.find((d) => d.id === id)?.name)
     .filter(Boolean)
     .join(', ')
 }
@@ -217,27 +177,10 @@ function departmentLabel(user: User) {
           {{ saving ? '…' : 'Добавить' }}
         </button>
       </form>
-      <div class="mt-3">
-        <div class="mb-1.5 text-xs font-semibold text-muted">Отделы</div>
-        <p class="mb-2 text-[11px] text-muted">
-          Сотрудник видит чаты только своих отделов. Доступ к каналам задаётся в роли.
-        </p>
-        <div class="flex flex-wrap gap-2">
-          <label
-            v-for="d in departments"
-            :key="d.id"
-            class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs"
-          >
-            <input
-              type="checkbox"
-              :checked="departmentIds.includes(d.id)"
-              @change="toggleDepartment(d.id)"
-            />
-            {{ d.name }}
-          </label>
-          <span v-if="!departments.length" class="text-xs text-muted">Сначала создайте отдел</span>
-        </div>
-      </div>
+      <p class="mt-3 text-[11px] text-muted">
+        Что видит сотрудник и в каких отделах он числится — задаётся ролью
+        (настройки → роли). Отдельные галочки отделов у сотрудника больше не нужны.
+      </p>
     </div>
 
     <div class="overflow-x-auto rounded-2xl border border-line bg-panel">
@@ -248,8 +191,7 @@ function departmentLabel(user: User) {
             <th class="px-4 py-3 font-semibold">Имя</th>
             <th class="px-4 py-3 font-semibold">Email</th>
             <th class="px-4 py-3 font-semibold">Роль</th>
-            <th class="px-4 py-3 font-semibold">Отделы</th>
-            <th class="px-4 py-3 font-semibold">Каналы (из роли)</th>
+            <th class="px-4 py-3 font-semibold">Доступ (из роли)</th>
             <th class="px-4 py-3 font-semibold">Статус</th>
             <th class="w-24 px-2 py-3" />
           </tr>
@@ -266,8 +208,7 @@ function departmentLabel(user: User) {
             <td class="px-4 py-3">
               {{ employees.roles.find((r) => r.id === e.accessRoleId)?.name || e.roleName || e.role }}
             </td>
-            <td class="px-4 py-3 text-xs text-muted">{{ departmentLabel(e) }}</td>
-            <td class="px-4 py-3 text-xs text-muted">{{ roleChannelLabel(e) }}</td>
+            <td class="px-4 py-3 text-xs text-muted">{{ roleScopeLabel(e) }}</td>
             <td class="px-4 py-3">
               <span
                 class="rounded-full px-2 py-0.5 text-[11px] font-semibold"
@@ -347,23 +288,9 @@ function departmentLabel(user: User) {
             <option v-for="r in employees.roles" :key="r.id" :value="r.id">{{ r.name }}</option>
           </select>
         </label>
-        <div>
-          <div class="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-muted">Отделы</div>
-          <div class="flex flex-wrap gap-2">
-            <label
-              v-for="d in departments"
-              :key="d.id"
-              class="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-line bg-surface px-2.5 py-1.5 text-xs"
-            >
-              <input
-                type="checkbox"
-                :checked="editDepartmentIds.includes(d.id)"
-                @change="toggleEditDepartment(d.id)"
-              />
-              {{ d.name }}
-            </label>
-            <span v-if="!departments.length" class="text-xs text-muted">Нет отделов</span>
-          </div>
+        <div class="rounded-xl border border-line bg-surface p-3 text-[11px] text-muted">
+          Видимость чатов и отдел сотрудника определяются ролью. Чтобы изменить их —
+          отредактируйте роль в разделе «Роли».
         </div>
         <label class="inline-flex cursor-pointer items-center gap-2 text-sm">
           <input v-model="editActive" type="checkbox" class="size-4 rounded border-line" />

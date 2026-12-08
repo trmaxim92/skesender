@@ -4,6 +4,7 @@ import logging
 
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.config import get_settings
 from app.departments import (
@@ -14,36 +15,27 @@ from app.departments import (
 from app.integrations.maxbot.connector import upsert_seed_channel
 from app.appeal_statuses import get_default_closed_status, get_default_open_status, seed_appeal_statuses
 from app.models import (
+    AccessRole,
     Appeal,
     AppealStatus,
     KnowledgeArticle,
     KnowledgeFolder,
     MessageTemplate,
     Role,
-    RoleChannel,
     SystemNews,
     TemplateKind,
     User,
-    UserChannel,
     UserDepartment,
 )
 from app.presence import seed_presence_statuses
-from app.rbac import migrate_users_to_access_roles, seed_access_roles
+from app.rbac import (
+    migrate_users_to_access_roles,
+    seed_access_roles,
+    sync_user_departments,
+)
 from app.security import hash_password
 
 logger = logging.getLogger(__name__)
-
-
-async def _ensure_role_channel(session: AsyncSession, role_id: int, channel_id: int) -> None:
-    exists = (
-        await session.execute(
-            select(RoleChannel).where(
-                RoleChannel.role_id == role_id, RoleChannel.channel_id == channel_id
-            )
-        )
-    ).scalar_one_or_none()
-    if exists is None:
-        session.add(RoleChannel(role_id=role_id, channel_id=channel_id))
 
 
 async def _seed_knowledge_demo(session: AsyncSession, *, admin_id: int) -> None:
@@ -141,22 +133,15 @@ async def _seed_knowledge_demo(session: AsyncSession, *, admin_id: int) -> None:
     logger.info("Seeded demo knowledge base (%s folders, %s articles)", 3, len(articles))
 
 
-async def migrate_user_channels_to_roles(session: AsyncSession) -> None:
-    """One-time-ish: copy per-user channel ACL onto the user's access role."""
+async def _sync_memberships_from_roles(session: AsyncSession) -> None:
+    """Department memberships follow the role visibility scope."""
     rows = await session.execute(
-        select(User.access_role_id, UserChannel.channel_id)
-        .join(UserChannel, UserChannel.user_id == User.id)
+        select(User)
+        .options(selectinload(User.access_role).selectinload(AccessRole.department_access))
         .where(User.access_role_id.is_not(None))
     )
-    seen: set[tuple[int, int]] = set()
-    for role_id, channel_id in rows.all():
-        if role_id is None:
-            continue
-        key = (int(role_id), int(channel_id))
-        if key in seen:
-            continue
-        seen.add(key)
-        await _ensure_role_channel(session, key[0], key[1])
+    for user in rows.scalars().all():
+        await sync_user_departments(session, user, user.access_role)
 
 
 async def seed_database(session: AsyncSession) -> None:
@@ -227,7 +212,7 @@ async def seed_database(session: AsyncSession) -> None:
             user.password_hash = hash_password(password)
 
     await migrate_users_to_access_roles(session, by_slug)
-    await migrate_user_channels_to_roles(session)
+    await _sync_memberships_from_roles(session)
 
     online = presence_by_slug.get("online")
     if online is not None:
@@ -320,19 +305,4 @@ async def seed_database(session: AsyncSession) -> None:
         channel.identity,
         channel.status,
     )
-    for email in ("anna@order-elite.local", "igor@order-elite.local"):
-        u = (await session.execute(select(User).where(User.email == email))).scalar_one_or_none()
-        if u is None:
-            continue
-        exists_uc = (
-            await session.execute(
-                select(UserChannel).where(
-                    UserChannel.user_id == u.id, UserChannel.channel_id == channel.id
-                )
-            )
-        ).scalar_one_or_none()
-        if exists_uc is None:
-            session.add(UserChannel(user_id=u.id, channel_id=channel.id))
-        if u.access_role_id:
-            await _ensure_role_channel(session, u.access_role_id, channel.id)
     await session.commit()

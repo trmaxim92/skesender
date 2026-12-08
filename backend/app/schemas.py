@@ -125,8 +125,7 @@ class UserOut(BaseModel):
     access_role_id: int | None = None
     role_name: str | None = None
     permissions: list[str] = []
-    all_channels: bool = False
-    channel_ids: list[int] = []
+    all_departments: bool = False
     department_ids: list[int] = []
     presence_status_id: int | None = None
     presence_status: PresenceStatusOut | None = None
@@ -142,8 +141,6 @@ class UserCreateRequest(BaseModel):
     password: str = Field(min_length=4, max_length=128)
     role: Role | None = None
     access_role_id: int | None = None
-    channel_ids: list[int] = []
-    department_ids: list[int] = []
 
 
 class UserUpdateRequest(BaseModel):
@@ -151,8 +148,6 @@ class UserUpdateRequest(BaseModel):
     email: str | None = Field(default=None, min_length=3, max_length=255)
     role: Role | None = None
     access_role_id: int | None = None
-    channel_ids: list[int] | None = None
-    department_ids: list[int] | None = None
     is_active: bool | None = None
     password: str | None = Field(default=None, min_length=4, max_length=128)
 
@@ -162,9 +157,9 @@ class AccessRoleOut(BaseModel):
     name: str
     slug: str
     is_system: bool
-    all_channels: bool
+    all_departments: bool
     permissions: list[str] = []
-    channel_ids: list[int] = []
+    department_ids: list[int] = []
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -173,15 +168,15 @@ class AccessRoleOut(BaseModel):
 class AccessRoleCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=128)
     permissions: list[str] = []
-    all_channels: bool = False
-    channel_ids: list[int] = []
+    all_departments: bool = True
+    department_ids: list[int] = []
 
 
 class AccessRoleUpdateRequest(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=128)
     permissions: list[str] | None = None
-    all_channels: bool | None = None
-    channel_ids: list[int] | None = None
+    all_departments: bool | None = None
+    department_ids: list[int] | None = None
 
 
 class PermissionCatalogItem(BaseModel):

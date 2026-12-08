@@ -60,7 +60,7 @@ from app.rbac import (
     ensure_channel_access,
     load_user_rbac,
     require_permission,
-    role_all_channels,
+    role_all_departments,
     user_can,
 )
 from app.realtime.publish import (
@@ -2151,7 +2151,7 @@ async def assign_dialog(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Менеджер не найден или неактивен",
             )
-        if dialog_obj.department_id is not None and not role_all_channels(assignee):
+        if dialog_obj.department_id is not None and not role_all_departments(assignee):
             assignee_depts = {m.department_id for m in (assignee.department_memberships or [])}
             if dialog_obj.department_id not in assignee_depts:
                 raise HTTPException(

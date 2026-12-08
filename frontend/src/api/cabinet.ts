@@ -17,8 +17,7 @@ export interface ApiUser {
   access_role_id?: number | null
   role_name?: string | null
   permissions?: string[]
-  all_channels?: boolean
-  channel_ids?: number[]
+  all_departments?: boolean
   department_ids?: number[]
 }
 
@@ -27,9 +26,9 @@ export interface ApiAccessRole {
   name: string
   slug: string
   is_system: boolean
-  all_channels: boolean
+  all_departments: boolean
   permissions: string[]
-  channel_ids?: number[]
+  department_ids?: number[]
   created_at: string
 }
 
@@ -89,8 +88,6 @@ export async function createUserRequest(payload: {
   password: string
   role?: Role
   access_role_id?: number | null
-  channel_ids?: number[]
-  department_ids?: number[]
 }) {
   return api<ApiUser>('/api/users', { method: 'POST', json: payload })
 }
@@ -102,8 +99,6 @@ export async function updateUserRequest(
     email?: string
     role?: Role
     access_role_id?: number | null
-    channel_ids?: number[]
-    department_ids?: number[]
     is_active?: boolean
     password?: string
   },
@@ -126,8 +121,8 @@ export async function listPermissionCatalogRequest() {
 export async function createRoleRequest(payload: {
   name: string
   permissions: string[]
-  all_channels: boolean
-  channel_ids?: number[]
+  all_departments: boolean
+  department_ids?: number[]
 }) {
   return api<ApiAccessRole>('/api/roles', { method: 'POST', json: payload })
 }
@@ -137,8 +132,8 @@ export async function updateRoleRequest(
   payload: {
     name?: string
     permissions?: string[]
-    all_channels?: boolean
-    channel_ids?: number[]
+    all_departments?: boolean
+    department_ids?: number[]
   },
 ) {
   return api<ApiAccessRole>(`/api/roles/${id}`, { method: 'PATCH', json: payload })
@@ -270,8 +265,7 @@ export function mapApiUser(u: ApiUser): User {
     accessRoleId: u.access_role_id ?? null,
     roleName: u.role_name ?? null,
     permissions: (u.permissions ?? []) as PermissionCode[],
-    allChannels: !!u.all_channels,
-    channelIds: u.channel_ids ?? [],
+    allDepartments: !!u.all_departments,
     departmentIds: u.department_ids ?? [],
     isActive: u.is_active,
   }
@@ -283,9 +277,9 @@ export function mapApiRole(r: ApiAccessRole): AccessRole {
     name: r.name,
     slug: r.slug,
     isSystem: r.is_system,
-    allChannels: r.all_channels,
+    allDepartments: r.all_departments,
     permissions: r.permissions as PermissionCode[],
-    channelIds: r.channel_ids ?? [],
+    departmentIds: r.department_ids ?? [],
     createdAt: r.created_at,
   }
 }

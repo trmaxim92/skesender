@@ -224,9 +224,6 @@ class User(Base):
 
     access_role: Mapped["AccessRole | None"] = relationship(back_populates="users")
     presence_status: Mapped["PresenceStatus | None"] = relationship(back_populates="users")
-    channel_access: Mapped[list["UserChannel"]] = relationship(
-        back_populates="user", cascade="all, delete-orphan"
-    )
     department_memberships: Mapped[list["UserDepartment"]] = relationship(
         back_populates="user", cascade="all, delete-orphan"
     )
@@ -279,14 +276,15 @@ class AccessRole(Base):
     name: Mapped[str] = mapped_column(String(128))
     slug: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     is_system: Mapped[bool] = mapped_column(Boolean, default=False)
-    all_channels: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Visibility scope: all departments (True) or only department_access (False).
+    all_departments: Mapped[bool] = mapped_column(Boolean, default=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 
     permissions: Mapped[list["RolePermission"]] = relationship(
         back_populates="role", cascade="all, delete-orphan"
     )
-    channel_access: Mapped[list["RoleChannel"]] = relationship(
+    department_access: Mapped[list["RoleDepartment"]] = relationship(
         back_populates="role", cascade="all, delete-orphan"
     )
     users: Mapped[list[User]] = relationship(back_populates="access_role")
@@ -303,28 +301,18 @@ class RolePermission(Base):
     role: Mapped[AccessRole] = relationship(back_populates="permissions")
 
 
-class RoleChannel(Base):
-    __tablename__ = "role_channels"
-    __table_args__ = (UniqueConstraint("role_id", "channel_id", name="uq_role_channel"),)
+class RoleDepartment(Base):
+    __tablename__ = "role_departments"
+    __table_args__ = (UniqueConstraint("role_id", "department_id", name="uq_role_department"),)
 
     id: Mapped[int] = mapped_column(primary_key=True)
     role_id: Mapped[int] = mapped_column(ForeignKey("access_roles.id", ondelete="CASCADE"), index=True)
-    channel_id: Mapped[int] = mapped_column(ForeignKey("channels.id", ondelete="CASCADE"), index=True)
+    department_id: Mapped[int] = mapped_column(
+        ForeignKey("departments.id", ondelete="CASCADE"), index=True
+    )
 
-    role: Mapped[AccessRole] = relationship(back_populates="channel_access")
-    channel: Mapped["Channel"] = relationship()
-
-
-class UserChannel(Base):
-    __tablename__ = "user_channels"
-    __table_args__ = (UniqueConstraint("user_id", "channel_id", name="uq_user_channel"),)
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
-    channel_id: Mapped[int] = mapped_column(ForeignKey("channels.id", ondelete="CASCADE"), index=True)
-
-    user: Mapped[User] = relationship(back_populates="channel_access")
-    channel: Mapped["Channel"] = relationship()
+    role: Mapped[AccessRole] = relationship(back_populates="department_access")
+    department: Mapped["Department"] = relationship()
 
 
 class Channel(Base):
