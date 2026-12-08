@@ -70,6 +70,34 @@ def test_message_text_falls_back_to_type_preview() -> None:
     assert _message_text("unknown", {}) == ""
 
 
+def test_outbound_avito_echo_never_opens_new_appeal(monkeypatch) -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    import app.integrations.avito.inbox as inbox
+
+    calls: list[str] = []
+
+    async def fake_ensure(session, dialog):
+        calls.append("ensure")
+        return SimpleNamespace(id=1)
+
+    async def fake_current(session, dialog):
+        calls.append("current")
+        return SimpleNamespace(id=7)
+
+    monkeypatch.setattr(inbox, "ensure_open_appeal", fake_ensure)
+    monkeypatch.setattr(inbox, "get_current_appeal", fake_current)
+
+    # Our own sent message echoed back must stay in the (closed) current appeal.
+    assert asyncio.run(inbox._appeal_id_for_message(None, None, "out")) == 7
+    assert calls == ["current"]
+
+    # Inbound still opens/reuses an appeal.
+    assert asyncio.run(inbox._appeal_id_for_message(None, None, "in")) == 1
+    assert calls == ["current", "ensure"]
+
+
 def test_dialog_recipient_prefers_phone_then_username_then_chat() -> None:
     from app.api.mailing import _dialog_recipient
     from app.models import Dialog

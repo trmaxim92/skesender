@@ -14,7 +14,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from app.appeals import ensure_open_appeal
+from app.appeals import ensure_open_appeal, get_current_appeal
 from app.config import get_settings
 from app.dialogs import (
     bump_unread,
@@ -190,6 +190,23 @@ async def _fetch_chat_meta(channel: Channel, chat_id: str) -> dict[str, Any]:
     return {"name": f"Avito {chat_id}", "avatar": None, "phone": None}
 
 
+async def _appeal_id_for_message(
+    session: AsyncSession,
+    dialog: Dialog,
+    direction: str,
+) -> int | None:
+    """Only inbound messages may open/reopen an appeal.
+
+    Avito echoes our own outbound messages back through webhook/poller. Calling
+    ``ensure_open_appeal`` on such an echo right after closing the appeal would
+    open a new one and re-fire ``appeal.opened`` (duplicate greeting).
+    """
+    if direction == MessageDirection.IN.value:
+        return (await ensure_open_appeal(session, dialog)).id
+    current = await get_current_appeal(session, dialog)
+    return current.id if current is not None else None
+
+
 async def ingest_message(
     session: AsyncSession,
     channel: Channel,
@@ -244,13 +261,13 @@ async def ingest_message(
     text = _message_text(kind, content)
     remote_url, att_kind, file_name, mime = _content_attachment(kind, content)
 
-    appeal = await ensure_open_appeal(session, dialog)
+    appeal_id = await _appeal_id_for_message(session, dialog, direction)
     created_at = _to_dt(value.get("created") or value.get("created_at"))
 
     msg = ChatMessage(
         dialog_id=dialog.id,
         channel_id=channel.id,
-        appeal_id=appeal.id,
+        appeal_id=appeal_id,
         external_id=external_id,
         direction=direction,
         text=text,
