@@ -7,14 +7,16 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from app.db import get_db
-from app.mailing.recipients import parse_recipients_text
+from app.mailing.recipients import normalize_recipient, parse_recipients_text
 from app.models import (
     AttachmentKind,
     Channel,
     ChannelStatus,
+    Dialog,
     MailingCampaign,
     MailingCampaignChannel,
     MailingCampaignStatus,
+    MailingRecipientKind,
     MailingRecipient,
     MailingRecipientStatus,
     MailingTemplate,
@@ -209,6 +211,39 @@ async def list_campaigns(
     return [_campaign_out(c) for c in result.scalars().all()]
 
 
+@router.get("/audience")
+async def mailing_audience(
+    transport: str | None = None,
+    channel_ids: list[int] = Query(default=[]),
+    db: AsyncSession = Depends(get_db),
+    _: User = Depends(require_permission(SECTION_MAILING)),
+) -> dict[str, int]:
+    """How many existing dialogs (people who already wrote) can receive a mailing."""
+    stmt = select(func.count()).select_from(Dialog)
+    if channel_ids:
+        stmt = stmt.where(Dialog.channel_id.in_(channel_ids))
+    elif transport:
+        stmt = stmt.join(Channel, Channel.id == Dialog.channel_id).where(
+            Channel.transport == transport
+        )
+    else:
+        raise HTTPException(status_code=400, detail="Укажите transport или channel_ids")
+    count = (await db.execute(stmt)).scalar_one()
+    return {"count": int(count)}
+
+
+def _dialog_recipient(dialog: Dialog) -> tuple[str, str]:
+    if dialog.contact_phone:
+        normalized, kind = normalize_recipient(dialog.contact_phone)
+        if normalized:
+            return normalized, kind
+    if dialog.contact_username:
+        normalized, kind = normalize_recipient(dialog.contact_username)
+        if normalized:
+            return normalized, kind
+    return (dialog.external_chat_id or "").strip(), MailingRecipientKind.UNKNOWN.value
+
+
 @router.post("/campaigns", response_model=MailingCampaignOut)
 async def create_campaign(
     body: MailingCampaignCreateRequest,
@@ -240,8 +275,38 @@ async def create_campaign(
         )
 
     parsed = parse_recipients_text(body.recipients_text)
-    if not parsed:
+    dialogs: list[tuple[Dialog, str, str]] = []
+    if body.recipients_mode == "dialogs":
+        rows = list(
+            (
+                await db.execute(
+                    select(Dialog)
+                    .where(Dialog.channel_id.in_([c.id for c in channels]))
+                    .order_by(Dialog.last_at.desc())
+                )
+            )
+            .scalars()
+            .all()
+        )
+        seen: set[str] = set()
+        for dialog in rows:
+            normalized, kind = _dialog_recipient(dialog)
+            if not normalized:
+                continue
+            key = f"{kind}:{normalized}"
+            if key in seen:
+                continue
+            seen.add(key)
+            dialogs.append((dialog, normalized, kind))
+        if not dialogs:
+            raise HTTPException(
+                status_code=400,
+                detail="У выбранных каналов нет существующих диалогов — писать первым нельзя",
+            )
+    elif not parsed:
         raise HTTPException(status_code=400, detail="Список получателей пуст")
+
+    total = len(dialogs) if body.recipients_mode == "dialogs" else len(parsed)
 
     campaign = MailingCampaign(
         name=body.name.strip(),
@@ -254,7 +319,7 @@ async def create_campaign(
         quiet_start_hour=body.quiet_start_hour,
         quiet_end_hour=body.quiet_end_hour,
         write_to_crm=body.write_to_crm,
-        total=len(parsed),
+        total=total,
         created_by_id=user.id,
     )
     db.add(campaign)
@@ -262,16 +327,33 @@ async def create_campaign(
 
     for ch in channels:
         db.add(MailingCampaignChannel(campaign_id=campaign.id, channel_id=ch.id))
-    for raw, normalized, kind in parsed:
-        db.add(
-            MailingRecipient(
-                campaign_id=campaign.id,
-                raw=raw[:255],
-                normalized=normalized[:255],
-                kind=kind,
-                status=MailingRecipientStatus.PENDING.value,
+    if body.recipients_mode == "dialogs":
+        for dialog, normalized, kind in dialogs:
+            db.add(
+                MailingRecipient(
+                    campaign_id=campaign.id,
+                    raw=(dialog.contact_name or normalized)[:255],
+                    normalized=normalized[:255],
+                    kind=kind,
+                    status=MailingRecipientStatus.PENDING.value,
+                    channel_id=dialog.channel_id,
+                    peer_chat_id=dialog.external_chat_id[:64],
+                    peer_contact_id=(dialog.contact_external_id or "")[:64] or None,
+                    peer_name=(dialog.contact_name or "")[:255] or None,
+                    peer_username=(dialog.contact_username or "")[:255] or None,
+                )
             )
-        )
+    else:
+        for raw, normalized, kind in parsed:
+            db.add(
+                MailingRecipient(
+                    campaign_id=campaign.id,
+                    raw=raw[:255],
+                    normalized=normalized[:255],
+                    kind=kind,
+                    status=MailingRecipientStatus.PENDING.value,
+                )
+            )
 
     await db.commit()
     result = await db.execute(

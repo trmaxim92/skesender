@@ -23,6 +23,7 @@ from app.mailing.throttle import (
 from app.models import (
     Channel,
     ChannelStatus,
+    ChannelTransport,
     MailingCampaign,
     MailingCampaignChannel,
     MailingCampaignStatus,
@@ -246,6 +247,10 @@ class MailingWorker:
             link.pause_reason = reason[:2000]
         if not reassign:
             return
+        source = await session.get(Channel, channel_id)
+        if source is not None and source.transport == ChannelTransport.AVITO.value:
+            # Avito chats belong to one account: never hand them to another one.
+            return
         channel_ids = [lnk.channel_id for lnk in campaign.channels]
         others = [cid for cid in channel_ids if cid != channel_id]
         if not others:
@@ -406,13 +411,19 @@ class MailingWorker:
                 return True
 
             channel = None
+            pinned: Channel | None = None
             if recipient.channel_id and recipient.channel_id in channel_ids:
-                assigned = await session.get(Channel, recipient.channel_id)
-                if assigned:
-                    ok, _ = await self._channel_mailing_ready(session, campaign, assigned, now=now)
+                pinned = await session.get(Channel, recipient.channel_id)
+                if pinned:
+                    ok, _ = await self._channel_mailing_ready(session, campaign, pinned, now=now)
                     if ok:
-                        channel = assigned
+                        channel = pinned
             if channel is None:
+                if pinned is not None and pinned.transport == ChannelTransport.AVITO.value:
+                    # Recipient came from this account's chat history — do not move it.
+                    recipient.next_attempt_at = now + timedelta(seconds=30)
+                    await session.commit()
+                    return False
                 channel = await self._pick_online_channel(session, campaign, channel_ids, now=now)
             if channel is None:
                 # All channels cooling / capped — defer sticky recipient briefly.

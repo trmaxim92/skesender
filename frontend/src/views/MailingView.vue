@@ -26,7 +26,8 @@ import { transportLabel } from '@/types'
 
 type Mode = 'list' | 'wizard' | 'detail'
 type WizardStep = 1 | 2 | 3 | 4
-type PlatformKey = 'max' | 'telegram'
+type PlatformKey = 'max' | 'telegram' | 'avito'
+type RecipientsMode = 'manual' | 'dialogs'
 
 const auth = useAuthStore()
 const canWrite = computed(() => auth.can('action.write'))
@@ -49,6 +50,9 @@ const campQuietStart = ref<number | null>(null)
 const campQuietEnd = ref<number | null>(null)
 const campWriteToCrm = ref(true)
 const campRecipients = ref('')
+const recipientsMode = ref<RecipientsMode>('manual')
+const audienceCount = ref<number | null>(null)
+const audienceLoading = ref(false)
 const campSaving = ref(false)
 const fileImporting = ref(false)
 const fileImportError = ref('')
@@ -107,6 +111,14 @@ const transportGroups = computed<TransportGroup[]>(() => {
       ],
       accounts: by(['telegram', 'tgapi']),
     },
+    {
+      key: 'avito',
+      label: 'Авито',
+      tone: 'bg-avito text-white',
+      disabled: false,
+      addOptions: [{ transport: 'avito', label: 'Авито', ready: true }],
+      accounts: by(['avito']),
+    },
   ]
 })
 
@@ -129,6 +141,7 @@ const hasColdPersonalAccounts = computed(() =>
 )
 
 const recipientCount = computed(() => {
+  if (recipientsMode.value === 'dialogs') return audienceCount.value ?? 0
   const lines = campRecipients.value
     .split(/\r?\n/)
     .map((l) => l.trim())
@@ -136,11 +149,29 @@ const recipientCount = computed(() => {
   return new Set(lines.map((l) => l.toLowerCase())).size
 })
 
+const dialogsHint = computed(() => {
+  if (selectedPlatform.value === 'avito') {
+    return 'Авито не разрешает писать первым: рассылка уйдёт во все существующие чаты выбранного аккаунта.'
+  }
+  if (selectedPlatform.value === 'max') {
+    return 'Возьмём только тех, кто уже контактировал с ботом MAX (существующие диалоги выбранных аккаунтов).'
+  }
+  return 'Возьмём только тех, кто уже писал в выбранные аккаунты (существующие диалоги).'
+})
+
 const stepValid = computed(() => {
   if (step.value === 1) return Boolean(selectedPlatform.value)
-  if (step.value === 2) return recipientCount.value > 0 && campName.value.trim().length > 0
+  if (step.value === 2) {
+    if (!campName.value.trim()) return false
+    if (recipientsMode.value === 'dialogs') return true
+    return recipientCount.value > 0
+  }
   if (step.value === 3) return Boolean(campTemplateId.value)
-  if (step.value === 4) return campChannelIds.value.length > 0
+  if (step.value === 4) {
+    if (!campChannelIds.value.length) return false
+    if (recipientsMode.value === 'dialogs') return recipientCount.value > 0
+    return true
+  }
   return false
 })
 
@@ -198,6 +229,40 @@ watch(selectedPlatform, () => {
   campChannelIds.value = []
 })
 
+watch(recipientsMode, async (value) => {
+  if (value !== 'dialogs') {
+    audienceCount.value = null
+    return
+  }
+  await loadAudience(platformAccounts.value.map((c) => c.id))
+})
+
+watch(selectedPlatform, async () => {
+  if (recipientsMode.value === 'dialogs') {
+    await loadAudience(platformAccounts.value.map((c) => c.id))
+  }
+})
+
+watch(
+  () => campChannelIds.value,
+  async (ids) => {
+    if (recipientsMode.value === 'dialogs' && ids.length) {
+      await loadAudience(ids)
+    }
+  },
+  { deep: true },
+)
+
+async function loadAudience(channelIds: number[]) {
+  if (!channelIds.length) {
+    audienceCount.value = 0
+    return
+  }
+  audienceLoading.value = true
+  audienceCount.value = await mailing.fetchAudience({ channelIds })
+  audienceLoading.value = false
+}
+
 function stopPoll() {
   if (pollTimer) {
     window.clearInterval(pollTimer)
@@ -227,6 +292,9 @@ function startWizard() {
   campQuietEnd.value = null
   campWriteToCrm.value = true
   campRecipients.value = ''
+  recipientsMode.value = 'manual'
+  audienceCount.value = null
+  audienceLoading.value = false
   fileImportError.value = ''
   importedFileName.value = ''
   creatingTemplate.value = !mailing.templates.length
@@ -339,6 +407,7 @@ function prevStep() {
 
 async function launchCampaign() {
   if (!campTemplateId.value || !campChannelIds.value.length || !campName.value.trim()) return
+  if (recipientCount.value === 0) return
   campSaving.value = true
   const created = await mailing.createCampaign({
     name: campName.value.trim(),
@@ -351,6 +420,7 @@ async function launchCampaign() {
     quietStartHour: normalizeHour(campQuietStart.value),
     quietEndHour: normalizeHour(campQuietEnd.value),
     writeToCrm: campWriteToCrm.value,
+    recipientsMode: recipientsMode.value,
     recipientsText: campRecipients.value,
   })
   campSaving.value = false
@@ -587,72 +657,143 @@ async function openDetail(id: number) {
               />
             </label>
 
-            <div class="mb-3 rounded-2xl border border-line bg-panel p-4">
-              <div class="flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h3 class="text-sm font-semibold">База получателей</h3>
-                  <p class="mt-1 text-xs text-muted">
-                    Загрузите CSV / XLS или вставьте список вручную. Колонки:
-                    <span class="font-mono">login</span>,
-                    <span class="font-mono">phone</span>.
-                    Телефоны работают через личные аккаунты (MAX · аккаунт / Telegram · аккаунт);
-                    боты принимают user/chat id.
-                  </p>
-                </div>
-                <div class="flex flex-wrap gap-2">
-                  <button
-                    type="button"
-                    class="inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-xs font-semibold hover:border-brand hover:text-brand"
-                    @click="downloadSample('csv')"
+            <div class="mb-4 grid gap-2 sm:grid-cols-2">
+              <button
+                type="button"
+                class="rounded-2xl border p-4 text-left transition"
+                :class="
+                  recipientsMode === 'manual'
+                    ? 'border-brand bg-brand-soft/50 shadow-sm'
+                    : 'border-line bg-panel hover:border-brand/40'
+                "
+                @click="recipientsMode = 'manual'"
+              >
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-sm font-semibold">Свой список</span>
+                  <div
+                    v-if="recipientsMode === 'manual'"
+                    class="flex size-5 items-center justify-center rounded-full bg-brand text-white"
                   >
-                    <Download class="size-3.5" />
-                    Пример CSV
-                  </button>
-                  <button
-                    type="button"
-                    class="inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-xs font-semibold hover:border-brand hover:text-brand"
-                    @click="downloadSample('xlsx')"
-                  >
-                    <Download class="size-3.5" />
-                    Пример XLSX
-                  </button>
+                    <Check class="size-3" />
+                  </div>
                 </div>
+                <p class="mt-1 text-xs text-muted">
+                  CSV / XLS или вставка вручную: логины, телефоны, user id.
+                </p>
+              </button>
+              <button
+                type="button"
+                class="rounded-2xl border p-4 text-left transition"
+                :class="
+                  recipientsMode === 'dialogs'
+                    ? 'border-brand bg-brand-soft/50 shadow-sm'
+                    : 'border-line bg-panel hover:border-brand/40'
+                "
+                @click="recipientsMode = 'dialogs'"
+              >
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-sm font-semibold">Все контакты канала</span>
+                  <div
+                    v-if="recipientsMode === 'dialogs'"
+                    class="flex size-5 items-center justify-center rounded-full bg-brand text-white"
+                  >
+                    <Check class="size-3" />
+                  </div>
+                </div>
+                <p class="mt-1 text-xs text-muted">
+                  Кто уже писал — существующие диалоги выбранных аккаунтов.
+                </p>
+              </button>
+            </div>
+
+            <template v-if="recipientsMode === 'manual'">
+              <div class="mb-3 rounded-2xl border border-line bg-panel p-4">
+                <div class="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <h3 class="text-sm font-semibold">База получателей</h3>
+                    <p class="mt-1 text-xs text-muted">
+                      Загрузите CSV / XLS или вставьте список вручную. Колонки:
+                      <span class="font-mono">login</span>,
+                      <span class="font-mono">phone</span>.
+                      Телефоны работают через личные аккаунты (MAX · аккаунт / Telegram · аккаунт);
+                      боты принимают user/chat id.
+                    </p>
+                  </div>
+                  <div class="flex flex-wrap gap-2">
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-xs font-semibold hover:border-brand hover:text-brand"
+                      @click="downloadSample('csv')"
+                    >
+                      <Download class="size-3.5" />
+                      Пример CSV
+                    </button>
+                    <button
+                      type="button"
+                      class="inline-flex items-center gap-1.5 rounded-lg border border-line px-3 py-1.5 text-xs font-semibold hover:border-brand hover:text-brand"
+                      @click="downloadSample('xlsx')"
+                    >
+                      <Download class="size-3.5" />
+                      Пример XLSX
+                    </button>
+                  </div>
+                </div>
+
+                <label
+                  class="mt-4 flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-line bg-surface px-4 py-8 transition hover:border-brand hover:bg-brand-soft/30"
+                >
+                  <Upload class="size-6 text-brand" />
+                  <span class="text-sm font-semibold">
+                    {{ fileImporting ? 'Читаем файл…' : 'Загрузить CSV / XLS / XLSX' }}
+                  </span>
+                  <span class="text-xs text-muted">
+                    {{ importedFileName || 'Одна колонка или login + phone' }}
+                  </span>
+                  <input
+                    type="file"
+                    accept=".csv,.txt,.xls,.xlsx,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+                    class="hidden"
+                    :disabled="fileImporting"
+                    @change="onRecipientsFile"
+                  />
+                </label>
+                <p v-if="fileImportError" class="mt-2 text-xs text-danger">{{ fileImportError }}</p>
               </div>
 
-              <label
-                class="mt-4 flex cursor-pointer flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-line bg-surface px-4 py-8 transition hover:border-brand hover:bg-brand-soft/30"
-              >
-                <Upload class="size-6 text-brand" />
-                <span class="text-sm font-semibold">
-                  {{ fileImporting ? 'Читаем файл…' : 'Загрузить CSV / XLS / XLSX' }}
+              <div class="mb-2 flex items-center justify-between">
+                <span class="text-xs font-semibold text-muted">Список (можно править)</span>
+                <span class="rounded-md bg-brand-soft px-2 py-0.5 text-xs font-bold text-brand">
+                  {{ recipientCount }} шт.
                 </span>
-                <span class="text-xs text-muted">
-                  {{ importedFileName || 'Одна колонка или login + phone' }}
-                </span>
-                <input
-                  type="file"
-                  accept=".csv,.txt,.xls,.xlsx,text/csv,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-                  class="hidden"
-                  :disabled="fileImporting"
-                  @change="onRecipientsFile"
-                />
-              </label>
-              <p v-if="fileImportError" class="mt-2 text-xs text-danger">{{ fileImportError }}</p>
-            </div>
+              </div>
+              <textarea
+                v-model="campRecipients"
+                rows="10"
+                placeholder="@username&#10;+79001234567&#10;another_user"
+                class="w-full rounded-2xl border border-line bg-panel px-4 py-3 font-mono text-sm outline-none ring-brand focus:ring-2"
+              />
+              <p class="mt-2 text-xs text-muted">
+                Один логин или телефон на строку. Строки с # игнорируются.
+              </p>
+            </template>
 
-            <div class="mb-2 flex items-center justify-between">
-              <span class="text-xs font-semibold text-muted">Список (можно править)</span>
-              <span class="rounded-md bg-brand-soft px-2 py-0.5 text-xs font-bold text-brand">
-                {{ recipientCount }} шт.
-              </span>
+            <div v-else class="rounded-2xl border border-line bg-panel p-5">
+              <div class="flex items-center gap-2 text-sm font-semibold">
+                <Users class="size-4 text-brand" />
+                Получатели из истории диалогов
+              </div>
+              <p class="mt-2 text-sm text-muted">{{ dialogsHint }}</p>
+              <div
+                class="mt-3 inline-flex items-center gap-2 rounded-lg bg-brand-soft px-3 py-1.5 text-sm font-bold text-brand"
+              >
+                <span v-if="audienceLoading">Считаем контакты…</span>
+                <span v-else>{{ recipientCount }} контактов</span>
+              </div>
+              <p class="mt-3 text-xs text-muted">
+                Один контакт получит одно сообщение. Если человек писал в несколько
+                аккаунтов, выберем один диалог.
+              </p>
             </div>
-            <textarea
-              v-model="campRecipients"
-              rows="10"
-              placeholder="@username&#10;+79001234567&#10;another_user"
-              class="w-full rounded-2xl border border-line bg-panel px-4 py-3 font-mono text-sm outline-none ring-brand focus:ring-2"
-            />
-            <p class="mt-2 text-xs text-muted">Один логин или телефон на строку. Строки с # игнорируются.</p>
           </div>
 
           <!-- Step 3: Template -->
@@ -899,6 +1040,9 @@ async function openDetail(id: number) {
                     <div class="flex items-center gap-2">
                       <Users class="size-3.5 text-muted" />
                       {{ recipientCount }} получателей
+                    </div>
+                    <div v-if="recipientsMode === 'dialogs'" class="text-xs text-muted">
+                      только существующие диалоги — писать первым нельзя
                     </div>
                     <div class="flex items-center gap-2">
                       <Radio class="size-3.5 text-muted" />

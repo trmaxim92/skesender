@@ -68,3 +68,59 @@ def test_message_text_falls_back_to_type_preview() -> None:
     assert _message_text("text", {"text": " Привет "}) == "Привет"
     assert _message_text("image", {}) == "📷 Фото"
     assert _message_text("unknown", {}) == ""
+
+
+def test_dialog_recipient_prefers_phone_then_username_then_chat() -> None:
+    from app.api.mailing import _dialog_recipient
+    from app.models import Dialog
+
+    with_phone = Dialog(
+        contact_phone="+7 (912) 345-67-89",
+        contact_username="ivan",
+        external_chat_id="chat-1",
+    )
+    assert _dialog_recipient(with_phone) == ("+79123456789", "phone")
+
+    with_username = Dialog(contact_username="ivan", external_chat_id="chat-1")
+    assert _dialog_recipient(with_username) == ("ivan", "username")
+
+    chat_only = Dialog(external_chat_id="u2i-xyz")
+    assert _dialog_recipient(chat_only) == ("u2i-xyz", "unknown")
+
+
+def test_avito_mailing_sender_reuses_chat_and_ingest_external_id(monkeypatch) -> None:
+    import asyncio
+    from types import SimpleNamespace
+
+    import app.mailing.senders.avito as avito_sender
+    from app.mailing.senders.avito import AvitoMailingSender
+    from app.outbound_start import ResolvedPeer
+
+    sent: dict[str, str] = {}
+
+    async def fake_send_text(channel_id, creds, user_id, chat_id, text):
+        sent.update(channel_id=str(channel_id), user_id=user_id, chat_id=chat_id, text=text)
+        return {"id": 77}
+
+    monkeypatch.setattr(avito_sender, "channel_credentials", lambda channel: {"client_id": "x"})
+    monkeypatch.setattr(avito_sender.avito_client, "send_text", fake_send_text)
+
+    channel = SimpleNamespace(id=4, credentials_enc="enc", external_id="999")
+    template = SimpleNamespace(body=" Привет ", media_kind=None, media_name=None, mime_type=None)
+    result = asyncio.run(
+        AvitoMailingSender().send(
+            channel,
+            peer=ResolvedPeer(
+                external_chat_id="chat-1",
+                contact_external_id="42",
+                contact_name="Иван",
+                contact_username=None,
+            ),
+            template=template,
+            media_bytes=None,
+        )
+    )
+
+    assert result.ok is True
+    assert result.external_id == "chat-1:77"
+    assert sent == {"channel_id": "4", "user_id": "999", "chat_id": "chat-1", "text": "Привет"}

@@ -132,9 +132,20 @@ export async function createMailingCampaignRequest(payload: {
   quiet_start_hour: number | null
   quiet_end_hour: number | null
   write_to_crm: boolean
+  recipients_mode: 'manual' | 'dialogs'
   recipients_text: string
 }) {
   return api<ApiMailingCampaign>('/api/mailing/campaigns', { method: 'POST', json: payload })
+}
+
+export async function getMailingAudienceRequest(params: {
+  transport?: string
+  channelIds?: number[]
+}) {
+  const qs = new URLSearchParams()
+  if (params.transport) qs.set('transport', params.transport)
+  for (const id of params.channelIds ?? []) qs.append('channel_ids', String(id))
+  return api<{ count: number }>(`/api/mailing/audience?${qs.toString()}`)
 }
 
 export async function getMailingCampaignRequest(id: number, limit = 50, offset = 0) {

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from app.mailing.senders.avito import AvitoMailingSender
 from app.mailing.senders.max_personal import MaxPersonalMailingSender
 from app.mailing.senders.maxbot import MaxBotMailingSender
 from app.mailing.senders.telegram import TelegramBotMailingSender
@@ -10,6 +11,7 @@ from app.models import Channel, MailingTemplate
 from app.outbound_start import ResolvedPeer
 
 _SENDERS = {
+    "avito": AvitoMailingSender(),
     "tgapi": TelegramUserMailingSender(),
     "telegram": TelegramBotMailingSender(),
     "maxbot": MaxBotMailingSender(),

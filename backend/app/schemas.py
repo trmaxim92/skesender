@@ -775,7 +775,10 @@ class MailingCampaignCreateRequest(BaseModel):
     quiet_start_hour: int | None = Field(default=None, ge=0, le=23)
     quiet_end_hour: int | None = Field(default=None, ge=0, le=23)
     write_to_crm: bool = True
-    recipients_text: str = Field(min_length=1, max_length=2_000_000)
+    # "manual" — список из recipients_text; "dialogs" — все существующие диалоги
+    # выбранных каналов (кто уже писал; для Авито это единственный способ).
+    recipients_mode: Literal["manual", "dialogs"] = "manual"
+    recipients_text: str = Field(default="", max_length=2_000_000)
 
 
 

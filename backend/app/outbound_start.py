@@ -60,6 +60,10 @@ async def resolve_outbound_peer(
         return await _resolve_max_personal(channel, normalized, kind)
     if transport == ChannelTransport.MAXBOT.value:
         return _resolve_maxbot_numeric(normalized, kind)
+    if transport == ChannelTransport.AVITO.value:
+        raise PeerResolveError(
+            "Авито не позволяет писать первым: выберите получателей из существующих диалогов"
+        )
     raise PeerResolveError(f"Транспорт {transport} не поддерживает исходящий старт")
 
 

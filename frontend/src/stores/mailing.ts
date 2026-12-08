@@ -4,6 +4,7 @@ import {
   createMailingCampaignRequest,
   createMailingTemplateRequest,
   deleteMailingTemplateRequest,
+  getMailingAudienceRequest,
   getMailingCampaignRequest,
   listMailingCampaignsRequest,
   listMailingTemplatesRequest,
@@ -83,6 +84,15 @@ export const useMailingStore = defineStore('mailing', () => {
     }
   }
 
+  async function fetchAudience(params: { transport?: string; channelIds?: number[] }) {
+    try {
+      const res = await getMailingAudienceRequest(params)
+      return res.count
+    } catch {
+      return null
+    }
+  }
+
   async function createCampaign(payload: {
     name: string
     templateId: number
@@ -94,6 +104,7 @@ export const useMailingStore = defineStore('mailing', () => {
     quietStartHour: number | null
     quietEndHour: number | null
     writeToCrm: boolean
+    recipientsMode: 'manual' | 'dialogs'
     recipientsText: string
   }) {
     error.value = ''
@@ -109,6 +120,7 @@ export const useMailingStore = defineStore('mailing', () => {
         quiet_start_hour: payload.quietStartHour,
         quiet_end_hour: payload.quietEndHour,
         write_to_crm: payload.writeToCrm,
+        recipients_mode: payload.recipientsMode,
         recipients_text: payload.recipientsText,
       })
       const mapped = mapMailingCampaign(created)
@@ -180,6 +192,7 @@ export const useMailingStore = defineStore('mailing', () => {
     fetchCampaigns,
     createTemplate,
     removeTemplate,
+    fetchAudience,
     createCampaign,
     openCampaign,
     startCampaign,
