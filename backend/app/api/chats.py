@@ -58,9 +58,11 @@ from app.rbac import (
     SECTION_CHATS,
     accessible_channel_ids,
     ensure_channel_access,
+    ensure_own_access,
     load_user_rbac,
     require_permission,
     role_all_departments,
+    role_own_only,
     user_can,
 )
 from app.realtime.publish import (
@@ -143,6 +145,7 @@ def _require_write(user: User) -> None:
 async def _require_dialog_access(user: User, dialog: Dialog, db: AsyncSession) -> None:
     await ensure_channel_access(user, dialog.channel_id, db)
     await ensure_department_access(user, dialog.department_id, db)
+    ensure_own_access(user, dialog.assignee_id)
 
 
 async def _apply_dialog_acl(stmt, user: User, db: AsyncSession):
@@ -156,6 +159,8 @@ async def _apply_dialog_acl(stmt, user: User, db: AsyncSession):
         if not dept_ids:
             return None
         stmt = stmt.where(Dialog.department_id.in_(dept_ids))
+    if role_own_only(user):
+        stmt = stmt.where(Dialog.assignee_id == user.id)
     return stmt
 
 
@@ -624,6 +629,8 @@ async def unread_summary(
         stmt = stmt.where(Dialog.channel_id.in_(channel_ids))
     if dept_ids is not None:
         stmt = stmt.where(Dialog.department_id.in_(dept_ids))
+    if role_own_only(user):
+        stmt = stmt.where(Dialog.assignee_id == user.id)
     row = (await db.execute(stmt)).one()
     return UnreadSummaryOut(new=int(row.new or 0), mine=int(row.mine or 0), others=int(row.others or 0))
 

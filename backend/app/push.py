@@ -20,7 +20,13 @@ from app.config import get_settings
 from app.db import SessionLocal
 from app.departments import ensure_department_access
 from app.models import Dialog, PushSubscription, User, utcnow
-from app.rbac import SECTION_CHATS, ensure_channel_access, load_user_rbac, user_can
+from app.rbac import (
+    SECTION_CHATS,
+    ensure_channel_access,
+    load_user_rbac,
+    role_own_only,
+    user_can,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -159,6 +165,8 @@ async def _user_can_receive_dialog(session: AsyncSession, user: User, dialog: Di
         return False
     loaded = await load_user_rbac(session, user)
     if not user_can(loaded, SECTION_CHATS):
+        return False
+    if role_own_only(loaded) and dialog.assignee_id != user.id:
         return False
     try:
         await ensure_channel_access(loaded, dialog.channel_id, session)

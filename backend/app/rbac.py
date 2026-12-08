@@ -24,7 +24,6 @@ SECTION_CONTACTS = "section.contacts"
 SECTION_MAILING = "section.mailing"
 SECTION_CHANNELS = "section.channels"
 SECTION_EMPLOYEES = "section.employees"
-SECTION_TEMPLATES = "section.templates"
 SECTION_WEBHOOKS = "section.webhooks"
 SECTION_SETTINGS = "section.settings"
 SECTION_KNOWLEDGE = "section.knowledge"
@@ -56,7 +55,6 @@ SECTION_LABELS: dict[str, str] = {
     SECTION_MAILING: "Рассылки",
     SECTION_CHANNELS: "Раздел «Каналы» (настройки)",
     SECTION_EMPLOYEES: "Сотрудники",
-    SECTION_TEMPLATES: "Шаблоны (устарело)",
     SECTION_WEBHOOKS: "Webhooks",
     SECTION_SETTINGS: "Настройки",
     SECTION_KNOWLEDGE: "База знаний",
@@ -107,7 +105,7 @@ SYSTEM_ROLE_DEFS: tuple[dict, ...] = (
     {
         "slug": "viewer",
         "name": "Наблюдатель",
-        "all_departments": False,
+        "all_departments": True,
         "permissions": [SECTION_CHATS, SECTION_APPEALS, SECTION_CONTACTS, SECTION_KNOWLEDGE],
     },
 )
@@ -142,6 +140,23 @@ def role_all_departments(user: User) -> bool:
     if role is not None:
         return bool(role.all_departments)
     return user.role == Role.ADMIN.value
+
+
+def role_own_only(user: User) -> bool:
+    """True when the role only sees entities assigned to the user."""
+    role = getattr(user, "access_role", None)
+    if role is not None:
+        return bool(role.own_only)
+    return False
+
+
+def ensure_own_access(user: User, assignee_id: int | None) -> None:
+    """Own-only roles may touch only entities assigned to them."""
+    if role_own_only(user) and assignee_id != user.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Нет доступа к чужому обращению",
+        )
 
 
 async def accessible_department_ids(user: User, db: AsyncSession) -> list[int] | None:
@@ -255,31 +270,21 @@ async def seed_access_roles(session: AsyncSession) -> dict[str, AccessRole]:
             await session.flush()
             for code in spec["permissions"]:
                 session.add(RolePermission(role_id=role.id, code=code))
-        else:
-            # Keep the system role visibility scope in sync with its definition.
-            role.all_departments = bool(spec["all_departments"])
-            existing = (
-                await session.execute(
-                    select(RolePermission.code).where(RolePermission.role_id == role.id)
-                )
-            ).scalars().all()
-            have = set(existing)
-            wanted = set(spec["permissions"])
-            for code in wanted:
-                if code not in have:
-                    session.add(RolePermission(role_id=role.id, code=code))
-            # Narrow remove: drop rights that no longer belong on this system role.
-            # Custom roles are never touched (they have different slug / is_system=False).
-            obsolete = have - wanted
-            if obsolete and role.is_system and role.slug == "operator":
-                drop = obsolete & {SECTION_CHANNELS, SECTION_TEMPLATES}
-                if drop:
+        elif role.slug == Role.ADMIN.value:
+            # Built-in roles are locked through the API. Self-heal only the
+            # admin role so a bad edit can never lock everyone out.
+            role.all_departments = True
+            role.own_only = False
+            existing = set(
+                (
                     await session.execute(
-                        delete(RolePermission).where(
-                            RolePermission.role_id == role.id,
-                            RolePermission.code.in_(drop),
-                        )
+                        select(RolePermission.code).where(RolePermission.role_id == role.id)
                     )
+                ).scalars().all()
+            )
+            for code in spec["permissions"]:
+                if code not in existing:
+                    session.add(RolePermission(role_id=role.id, code=code))
         by_slug[spec["slug"]] = role
     await session.flush()
 

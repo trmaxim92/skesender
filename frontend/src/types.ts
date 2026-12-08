@@ -167,14 +167,17 @@ export interface AccessRole {
   slug: string
   isSystem: boolean
   allDepartments: boolean
+  ownOnly: boolean
   permissions: PermissionCode[]
   departmentIds: number[]
+  usersCount: number
   createdAt: string
 }
 
 export interface PermissionCatalogItem {
   code: PermissionCode
   label: string
+  group: 'section' | 'action'
 }
 
 export interface Channel {

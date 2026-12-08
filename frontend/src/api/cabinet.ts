@@ -27,8 +27,10 @@ export interface ApiAccessRole {
   slug: string
   is_system: boolean
   all_departments: boolean
+  own_only?: boolean
   permissions: string[]
   department_ids?: number[]
+  users_count?: number
   created_at: string
 }
 
@@ -122,6 +124,7 @@ export async function createRoleRequest(payload: {
   name: string
   permissions: string[]
   all_departments: boolean
+  own_only?: boolean
   department_ids?: number[]
 }) {
   return api<ApiAccessRole>('/api/roles', { method: 'POST', json: payload })
@@ -133,6 +136,7 @@ export async function updateRoleRequest(
     name?: string
     permissions?: string[]
     all_departments?: boolean
+    own_only?: boolean
     department_ids?: number[]
   },
 ) {
@@ -278,12 +282,20 @@ export function mapApiRole(r: ApiAccessRole): AccessRole {
     slug: r.slug,
     isSystem: r.is_system,
     allDepartments: r.all_departments,
+    ownOnly: !!r.own_only,
     permissions: r.permissions as PermissionCode[],
     departmentIds: r.department_ids ?? [],
+    usersCount: r.users_count ?? 0,
     createdAt: r.created_at,
   }
 }
 
-export function mapPermissionCatalog(items: Array<{ code: string; label: string }>): PermissionCatalogItem[] {
-  return items.map((i) => ({ code: i.code as PermissionCode, label: i.label }))
+export function mapPermissionCatalog(
+  items: Array<{ code: string; label: string; group?: string }>,
+): PermissionCatalogItem[] {
+  return items.map((i) => ({
+    code: i.code as PermissionCode,
+    label: i.label,
+    group: i.group === 'action' ? 'action' : 'section',
+  }))
 }

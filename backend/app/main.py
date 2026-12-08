@@ -38,6 +38,12 @@ async def ensure_schema() -> None:
                 "all_departments BOOLEAN NOT NULL DEFAULT TRUE"
             )
         )
+        await conn.execute(
+            text(
+                "ALTER TABLE access_roles ADD COLUMN IF NOT EXISTS "
+                "own_only BOOLEAN NOT NULL DEFAULT FALSE"
+            )
+        )
         if not had_role_scope:
             try:
                 async with conn.begin_nested():

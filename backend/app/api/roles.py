@@ -4,7 +4,7 @@ import re
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -38,19 +38,21 @@ def _slugify(name: str) -> str:
     return base[:60]
 
 
-def _role_out(role: AccessRole) -> AccessRoleOut:
+def _role_out(role: AccessRole, users_count: int = 0) -> AccessRoleOut:
     return AccessRoleOut(
         id=role.id,
         name=role.name,
         slug=role.slug,
         is_system=role.is_system,
         all_departments=role.all_departments,
+        own_only=role.own_only,
         permissions=sorted({p.code for p in (role.permissions or [])}),
         department_ids=(
             []
             if role.all_departments
             else [rd.department_id for rd in (role.department_access or [])]
         ),
+        users_count=users_count,
         created_at=role.created_at,
     )
 
@@ -126,7 +128,14 @@ async def _assert_role_within_actor(
 async def permission_catalog(
     _: User = Depends(require_permission(ACTION_MANAGE_USERS)),
 ) -> list[PermissionCatalogItem]:
-    return [PermissionCatalogItem(code=c, label=SECTION_LABELS.get(c, c)) for c in ALL_PERMISSIONS]
+    return [
+        PermissionCatalogItem(
+            code=c,
+            label=SECTION_LABELS.get(c, c),
+            group="section" if c.startswith("section.") else "action",
+        )
+        for c in ALL_PERMISSIONS
+    ]
 
 
 @router.get("", response_model=list[AccessRoleOut])
@@ -142,7 +151,16 @@ async def list_roles(
         )
         .order_by(AccessRole.id.asc())
     )
-    return [_role_out(r) for r in result.scalars().all()]
+    counts = dict(
+        (
+            await db.execute(
+                select(User.access_role_id, func.count())
+                .where(User.access_role_id.is_not(None))
+                .group_by(User.access_role_id)
+            )
+        ).all()
+    )
+    return [_role_out(r, int(counts.get(r.id, 0))) for r in result.scalars().all()]
 
 
 @router.post("", response_model=AccessRoleOut, status_code=status.HTTP_201_CREATED)
@@ -167,11 +185,17 @@ async def create_role(
         all_departments=body.all_departments,
         department_ids=body.department_ids,
     )
+    if not body.all_departments and not body.department_ids:
+        raise HTTPException(
+            status_code=400,
+            detail="Выберите хотя бы один отдел — иначе роль не увидит данных",
+        )
     role = AccessRole(
         name=name,
         slug=slug,
         is_system=False,
         all_departments=body.all_departments,
+        own_only=body.own_only,
     )
     db.add(role)
     await db.flush()
@@ -195,6 +219,11 @@ async def update_role(
     role = await _load_role(db, role_id)
     if role is None:
         raise HTTPException(status_code=404, detail="Роль не найдена")
+    if role.is_system:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Системную роль нельзя менять — создайте копию",
+        )
 
     codes = (
         {c for c in body.permissions if c in ALL_PERMISSIONS}
@@ -209,6 +238,21 @@ async def update_role(
         all_departments=body.all_departments,
         department_ids=body.department_ids,
     )
+    next_all = (
+        body.all_departments
+        if body.all_departments is not None
+        else role.all_departments
+    )
+    next_departments = (
+        body.department_ids
+        if body.department_ids is not None
+        else [rd.department_id for rd in (role.department_access or [])]
+    )
+    if not next_all and not next_departments:
+        raise HTTPException(
+            status_code=400,
+            detail="Выберите хотя бы один отдел — иначе роль не увидит данных",
+        )
 
     if body.name is not None:
         name = body.name.strip()
@@ -219,6 +263,8 @@ async def update_role(
         role.all_departments = body.all_departments
         if body.all_departments:
             await _set_role_departments(db, role.id, [])
+    if body.own_only is not None:
+        role.own_only = body.own_only
     if codes is not None:
         await db.execute(delete(RolePermission).where(RolePermission.role_id == role.id))
         await db.flush()

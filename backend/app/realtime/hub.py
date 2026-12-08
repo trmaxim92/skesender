@@ -24,6 +24,7 @@ class ClientInfo:
     # None = all channels / departments
     channel_ids: list[int] | None
     department_ids: list[int] | None
+    own_only: bool = False
 
 
 class ChatHub:
@@ -106,6 +107,7 @@ class ChatHub:
         user_id: int,
         channel_ids: list[int] | None,
         department_ids: list[int] | None,
+        own_only: bool = False,
         accepted: bool = False,
     ) -> None:
         if not accepted:
@@ -115,6 +117,7 @@ class ChatHub:
             user_id=user_id,
             channel_ids=channel_ids,
             department_ids=department_ids,
+            own_only=own_only,
         )
         async with self._lock:
             self._clients[websocket] = info
@@ -131,6 +134,7 @@ class ChatHub:
         *,
         channel_ids: list[int] | None,
         department_ids: list[int] | None,
+        own_only: bool = False,
     ) -> None:
         async with self._lock:
             info = self._clients.get(websocket)
@@ -138,6 +142,7 @@ class ChatHub:
                 return
             info.channel_ids = channel_ids
             info.department_ids = department_ids
+            info.own_only = own_only
 
     async def disconnect_user(self, user_id: int) -> None:
         """Force-close sockets for a user on every worker (via Redis when enabled)."""
@@ -190,6 +195,10 @@ class ChatHub:
                 return False
         if info.department_ids is not None:
             if department_id is None or int(department_id) not in info.department_ids:
+                return False
+        if info.own_only and isinstance(dialog, dict):
+            assignee_id = dialog.get("assignee_id")
+            if assignee_id is None or int(assignee_id) != info.user_id:
                 return False
         return True
 

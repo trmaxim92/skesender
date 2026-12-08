@@ -11,6 +11,7 @@ from app.deps import get_current_user
 from app.models import PresenceStatus, PresenceStatusSlug, User
 from app.presence import ensure_unique_slug, set_user_presence
 from app.rbac import (
+    ACTION_WRITE,
     SECTION_CHATS,
     SECTION_EMPLOYEES,
     SECTION_SETTINGS,
@@ -28,6 +29,12 @@ from app.schemas import (
 from app.serializers_user import presence_to_out, user_to_out
 
 router = APIRouter(prefix="/presence", tags=["presence"])
+
+
+def _require_status_write(user: User) -> None:
+    """Changing the status catalog is a settings action, not a read."""
+    if not user_can(user, ACTION_WRITE):
+        raise HTTPException(status_code=403, detail="Недостаточно прав")
 
 
 class SetPresenceRequest(BaseModel):
@@ -71,7 +78,7 @@ async def create_status(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_permission(SECTION_SETTINGS)),
 ) -> PresenceStatusOut:
-    _ = user
+    _require_status_write(user)
     name = body.name.strip()
     if not name:
         raise HTTPException(status_code=400, detail="Укажите название")
@@ -103,7 +110,7 @@ async def update_status(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_permission(SECTION_SETTINGS)),
 ) -> PresenceStatusOut:
-    _ = user
+    _require_status_write(user)
     row = await db.get(PresenceStatus, status_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Статус не найден")
@@ -139,7 +146,7 @@ async def delete_status(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_permission(SECTION_SETTINGS)),
 ) -> None:
-    _ = user
+    _require_status_write(user)
     row = await db.get(PresenceStatus, status_id)
     if row is None:
         raise HTTPException(status_code=404, detail="Статус не найден")

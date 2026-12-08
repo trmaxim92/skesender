@@ -49,8 +49,10 @@ from app.rbac import (
     ACTION_WRITE,
     SECTION_CHATS,
     SECTION_CONTACTS,
+    accessible_department_ids,
     load_user_rbac,
     require_permission,
+    role_own_only,
     user_can,
     user_is_admin,
 )
@@ -101,8 +103,22 @@ def _require_write(user: User) -> None:
         )
 
 
-def _ensure_contact_mutable(user: User, contact: Contact) -> None:
+async def _ensure_contact_visible(
+    user: User, contact: Contact, db: AsyncSession
+) -> None:
+    """Department scope and own-only scope apply to contacts as well."""
+    if role_own_only(user) and contact.assignee_id != user.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Контакт не найден")
+    dept_ids = await accessible_department_ids(user, db)
+    if dept_ids is not None and contact.department_id not in dept_ids:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Контакт не найден")
+
+
+async def _ensure_contact_mutable(
+    user: User, contact: Contact, db: AsyncSession
+) -> None:
     """Operators must not modify a contact pinned to another manager."""
+    await _ensure_contact_visible(user, contact, db)
     if contact.assignee_id is None or contact.assignee_id == user.id:
         return
     if user_is_admin(user) or user_can(user, ACTION_MANAGE_USERS):
@@ -296,6 +312,12 @@ async def _get_contact(db: AsyncSession, contact_id: int) -> Contact:
     return contact
 
 
+async def _get_contact_for(db: AsyncSession, user: User, contact_id: int) -> Contact:
+    contact = await _get_contact(db, contact_id)
+    await _ensure_contact_visible(user, contact, db)
+    return contact
+
+
 async def _apply_client_fields(
     db: AsyncSession,
     contact: Contact,
@@ -431,6 +453,14 @@ async def list_contacts(
         count_stmt = count_stmt.where(
             Contact.assignee_id.is_not(None), Contact.assignee_id != user.id
         )
+
+    dept_ids = await accessible_department_ids(user, db)
+    if dept_ids is not None:
+        stmt = stmt.where(Contact.department_id.in_(dept_ids))
+        count_stmt = count_stmt.where(Contact.department_id.in_(dept_ids))
+    if role_own_only(user):
+        stmt = stmt.where(Contact.assignee_id == user.id)
+        count_stmt = count_stmt.where(Contact.assignee_id == user.id)
 
     needle = (q or "").strip()
     if needle:
@@ -806,11 +836,11 @@ async def get_contact(
     db: AsyncSession = Depends(get_db),
     user: User = Depends(require_permission(SECTION_CONTACTS)),
 ) -> ContactOut:
-    contact = await _get_contact(db, contact_id)
+    contact = await _get_contact_for(db, user, contact_id)
     if contact.assignee_id == user.id:
         await ensure_contact_appeal(db, contact)
         await db.commit()
-        contact = await _get_contact(db, contact_id)
+        contact = await _get_contact_for(db, user, contact_id)
     out = await _contact_out(db, contact, with_comments=True, with_fields=True)
     # Persist any lazy contact_appeal → appeal value copy from _contact_out.
     await db.commit()
@@ -825,8 +855,8 @@ async def update_contact(
     user: User = Depends(require_permission(SECTION_CONTACTS)),
 ) -> ContactOut:
     _require_write(user)
-    contact = await _get_contact(db, contact_id)
-    _ensure_contact_mutable(user, contact)
+    contact = await _get_contact_for(db, user, contact_id)
+    await _ensure_contact_mutable(user, contact, db)
     if body.name is not None:
         contact.name = body.name.strip() or contact.name
     if body.phone is not None:
@@ -840,7 +870,7 @@ async def update_contact(
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Некорректный статус")
         contact.status = body.status
     await db.commit()
-    contact = await _get_contact(db, contact_id)
+    contact = await _get_contact_for(db, user, contact_id)
     return await _contact_out(db, contact, with_comments=True, with_fields=True)
 
 
@@ -853,8 +883,8 @@ async def update_contact_fields(
 ) -> ContactOut:
     """Save the same client-card fields as in chats (shared FieldDefinition catalog)."""
     _require_write(user)
-    contact = await _get_contact(db, contact_id)
-    _ensure_contact_mutable(user, contact)
+    contact = await _get_contact_for(db, user, contact_id)
+    await _ensure_contact_mutable(user, contact, db)
     await _apply_client_fields(
         db,
         contact,
@@ -867,7 +897,7 @@ async def update_contact_fields(
         changed_by_id=user.id,
     )
     await db.commit()
-    contact = await _get_contact(db, contact_id)
+    contact = await _get_contact_for(db, user, contact_id)
     return await _contact_out(db, contact, with_comments=True, with_fields=True)
 
 
@@ -900,10 +930,10 @@ async def claim_contact(
                 detail="Контакт уже забрали — обновите список",
             )
 
-    contact = await _get_contact(db, contact_id)
+    contact = await _get_contact_for(db, user, contact_id)
     await promote_contact_on_claim(db, contact)
     await db.commit()
-    contact = await _get_contact(db, contact_id)
+    contact = await _get_contact_for(db, user, contact_id)
     return await _contact_out(db, contact, with_comments=True, with_fields=True)
 
 
@@ -915,7 +945,7 @@ async def open_contact_appeal(
 ) -> ContactOut:
     """Ensure an open appeal exists for this contact (phone outreach without dialog)."""
     _require_write(user)
-    contact = await _get_contact(db, contact_id)
+    contact = await _get_contact_for(db, user, contact_id)
     if contact.assignee_id is not None and contact.assignee_id != user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -925,7 +955,7 @@ async def open_contact_appeal(
         contact.assignee_id = user.id
     await promote_contact_on_claim(db, contact)
     await db.commit()
-    contact = await _get_contact(db, contact_id)
+    contact = await _get_contact_for(db, user, contact_id)
     return await _contact_out(db, contact, with_comments=True, with_fields=True)
 
 
@@ -938,7 +968,7 @@ async def set_contact_appeal_status(
 ) -> ContactOut:
     """Set workflow status on the contact's current open appeal."""
     _require_write(user)
-    contact = await _get_contact(db, contact_id)
+    contact = await _get_contact_for(db, user, contact_id)
     if contact.assignee_id is not None and contact.assignee_id != user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -977,7 +1007,7 @@ async def set_contact_appeal_status(
     sync_contact_status_from_stage(contact, status_def)
 
     await db.commit()
-    contact = await _get_contact(db, contact_id)
+    contact = await _get_contact_for(db, user, contact_id)
     return await _contact_out(db, contact, with_comments=True, with_fields=True)
 
 
@@ -992,7 +1022,7 @@ async def add_comment(
     contact = await db.get(Contact, contact_id)
     if contact is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Контакт не найден")
-    _ensure_contact_mutable(user, contact)
+    await _ensure_contact_mutable(user, contact, db)
     text = (body.text or "").strip()
     if not text:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Введите комментарий")
@@ -1018,7 +1048,7 @@ async def set_call_outcome(
 ) -> ContactOut:
     """Record SIP/phone call outcome and update contact status."""
     _require_write(user)
-    contact = await _get_contact(db, contact_id)
+    contact = await _get_contact_for(db, user, contact_id)
     if contact.assignee_id is not None and contact.assignee_id != user.id:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
@@ -1047,7 +1077,7 @@ async def set_call_outcome(
         await promote_contact_on_claim(db, contact)
 
     await db.commit()
-    contact = await _get_contact(db, contact_id)
+    contact = await _get_contact_for(db, user, contact_id)
     return await _contact_out(db, contact, with_comments=True, with_fields=True)
 
 
@@ -1066,8 +1096,8 @@ async def send_contact_message(
             detail="Нет доступа к чатам для отправки сообщения",
         )
     user = await load_user_rbac(db, user)
-    contact = await _get_contact(db, contact_id)
-    _ensure_contact_mutable(user, contact)
+    contact = await _get_contact_for(db, user, contact_id)
+    await _ensure_contact_mutable(user, contact, db)
 
     from app.dialogs import is_messenger_phone_key
 
@@ -1084,7 +1114,7 @@ async def send_contact_message(
             .values(assignee_id=user.id)
         )
         await db.flush()
-        contact = await _get_contact(db, contact_id)
+        contact = await _get_contact_for(db, user, contact_id)
         await promote_contact_on_claim(db, contact)
 
     appeal = await ensure_contact_appeal(db, contact)

@@ -278,6 +278,8 @@ class AccessRole(Base):
     is_system: Mapped[bool] = mapped_column(Boolean, default=False)
     # Visibility scope: all departments (True) or only department_access (False).
     all_departments: Mapped[bool] = mapped_column(Boolean, default=True)
+    # Own-only scope: chats/appeals/contacts assigned to the user.
+    own_only: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow)
 

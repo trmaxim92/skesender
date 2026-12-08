@@ -16,7 +16,12 @@ from sqlalchemy.orm import selectinload
 from app.db import get_db
 from app.deps import get_current_user
 from app.models import AttachmentKind, KnowledgeArticle, KnowledgeFolder, User
-from app.rbac import ACTION_WRITE, SECTION_KNOWLEDGE, user_can
+from app.rbac import (
+    ACTION_WRITE,
+    SECTION_KNOWLEDGE,
+    accessible_department_ids,
+    user_can,
+)
 from app.schemas import (
     KbArticleCreateRequest,
     KbArticleOut,
@@ -74,6 +79,22 @@ def _require_write(user: User) -> None:
     _require_knowledge(user)
     if not user_can(user, ACTION_WRITE):
         raise HTTPException(status_code=403, detail="Permission denied")
+
+
+async def _visible_folder_ids(user: User, db: AsyncSession) -> set[int] | None:
+    """None means all folders; otherwise global + role departments."""
+    dept_ids = await accessible_department_ids(user, db)
+    if dept_ids is None:
+        return None
+    rows = await db.execute(
+        select(KnowledgeFolder.id).where(
+            or_(
+                KnowledgeFolder.department_id.is_(None),
+                KnowledgeFolder.department_id.in_(dept_ids),
+            )
+        )
+    )
+    return set(rows.scalars().all())
 
 
 def _slugify(title: str) -> str:
@@ -198,9 +219,11 @@ async def knowledge_tree(
 ) -> KbTreeOut:
     _require_knowledge(user)
     can_write = user_can(user, ACTION_WRITE)
-    result = await db.execute(
-        select(KnowledgeFolder).options(selectinload(KnowledgeFolder.articles))
-    )
+    folder_ids = await _visible_folder_ids(user, db)
+    stmt = select(KnowledgeFolder).options(selectinload(KnowledgeFolder.articles))
+    if folder_ids is not None:
+        stmt = stmt.where(KnowledgeFolder.id.in_(folder_ids))
+    result = await db.execute(stmt)
     folders = list(result.scalars().unique().all())
     return KbTreeOut(folders=_build_tree(folders, include_unpublished=can_write))
 
@@ -218,6 +241,7 @@ async def search_articles(
     pattern = f"%{query}%"
     stmt = (
         select(KnowledgeArticle)
+        .join(KnowledgeFolder, KnowledgeFolder.id == KnowledgeArticle.folder_id)
         .where(
             or_(
                 KnowledgeArticle.title.ilike(pattern),
@@ -227,6 +251,14 @@ async def search_articles(
         .order_by(KnowledgeArticle.updated_at.desc())
         .limit(40)
     )
+    dept_ids = await accessible_department_ids(user, db)
+    if dept_ids is not None:
+        stmt = stmt.where(
+            or_(
+                KnowledgeFolder.department_id.is_(None),
+                KnowledgeFolder.department_id.in_(dept_ids),
+            )
+        )
     if not user_can(user, ACTION_WRITE):
         stmt = stmt.where(KnowledgeArticle.is_published.is_(True))
     rows = list((await db.execute(stmt)).scalars().all())
@@ -306,6 +338,9 @@ async def get_article(
     )
     article = result.scalar_one_or_none()
     if article is None:
+        raise HTTPException(status_code=404, detail="Article not found")
+    folder_ids = await _visible_folder_ids(user, db)
+    if folder_ids is not None and article.folder_id not in folder_ids:
         raise HTTPException(status_code=404, detail="Article not found")
     if not article.is_published and not user_can(user, ACTION_WRITE):
         raise HTTPException(status_code=404, detail="Article not found")

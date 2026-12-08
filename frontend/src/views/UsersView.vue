@@ -127,6 +127,7 @@ async function confirmDelete() {
 function roleScopeLabel(user: { accessRoleId?: number | null }) {
   const role = employees.roles.find((r) => r.id === user.accessRoleId)
   if (!role) return '—'
+  if (role.ownOnly) return 'Только свои'
   if (role.allDepartments) return 'Все отделы'
   if (!role.departmentIds?.length) return 'Отделы роли не заданы'
   return role.departmentIds

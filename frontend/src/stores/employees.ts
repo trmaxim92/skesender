@@ -121,6 +121,7 @@ export const useEmployeesStore = defineStore('employees', () => {
     name: string
     permissions: PermissionCode[]
     allDepartments: boolean
+    ownOnly: boolean
     departmentIds?: number[]
   }) {
     try {
@@ -129,6 +130,7 @@ export const useEmployeesStore = defineStore('employees', () => {
           name: payload.name,
           permissions: payload.permissions,
           all_departments: payload.allDepartments,
+          own_only: payload.ownOnly,
           department_ids: payload.allDepartments ? [] : (payload.departmentIds ?? []),
         })
         const mapped = mapApiRole(updated)
@@ -140,6 +142,7 @@ export const useEmployeesStore = defineStore('employees', () => {
           name: payload.name,
           permissions: payload.permissions,
           all_departments: payload.allDepartments,
+          own_only: payload.ownOnly,
           department_ids: payload.allDepartments ? [] : (payload.departmentIds ?? []),
         })
         roles.value.push(mapApiRole(created))

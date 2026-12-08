@@ -10,7 +10,7 @@ from sqlalchemy import select
 from app.db import SessionLocal
 from app.departments import accessible_department_ids
 from app.models import User
-from app.rbac import accessible_channel_ids, load_user_rbac
+from app.rbac import accessible_channel_ids, load_user_rbac, role_own_only
 from app.realtime.hub import hub
 from app.security import decode_access_token, token_version_matches
 
@@ -39,7 +39,7 @@ async def _auth_context(
         loaded = await load_user_rbac(session, user)
         channel_ids = await accessible_channel_ids(loaded, session)
         department_ids = await accessible_department_ids(loaded, session)
-        return loaded.id, loaded.email, channel_ids, department_ids
+        return loaded.id, loaded.email, channel_ids, department_ids, role_own_only(loaded)
 
 
 async def _read_auth_token(websocket: WebSocket) -> str | None:
@@ -79,12 +79,13 @@ async def ws_chats(websocket: WebSocket) -> None:
         await websocket.close(code=1008)
         return
 
-    user_id, email, channel_ids, department_ids = ctx
+    user_id, email, channel_ids, department_ids, own_only = ctx
     await hub.connect(
         websocket,
         user_id=user_id,
         channel_ids=channel_ids,
         department_ids=department_ids,
+        own_only=own_only,
         accepted=True,
     )
     logger.info("WS chats connected user=%s", email)
@@ -102,11 +103,12 @@ async def ws_chats(websocket: WebSocket) -> None:
                         logger.info("WS ACL refresh failed user=%s — closing", email)
                         await websocket.close(code=1008)
                         return
-                    _uid, _email, channel_ids, department_ids = refreshed
+                    _uid, _email, channel_ids, department_ids, own_only = refreshed
                     await hub.update_acl(
                         websocket,
                         channel_ids=channel_ids,
                         department_ids=department_ids,
+                        own_only=own_only,
                     )
     except WebSocketDisconnect:
         pass

@@ -27,7 +27,9 @@ from app.rbac import (
     SECTION_APPEALS,
     accessible_channel_ids,
     ensure_channel_access,
+    ensure_own_access,
     require_permission,
+    role_own_only,
     user_can,
 )
 from app.realtime.publish import dialog_updated_event, emit_event
@@ -119,6 +121,9 @@ async def list_appeals(
             return AppealListOut(items=[], total=0, limit=limit, offset=offset)
         stmt = stmt.where(Dialog.department_id.in_(dept_ids))
 
+    if role_own_only(user):
+        stmt = stmt.where(Dialog.assignee_id == user.id)
+
     if status_filter != "all":
         stmt = stmt.where(Appeal.status == status_filter)
 
@@ -200,6 +205,7 @@ async def get_appeal(
 
     await ensure_channel_access(user, dialog.channel_id, db)
     await ensure_department_access(user, dialog.department_id, db)
+    ensure_own_access(user, dialog.assignee_id)
 
     base = _to_item(appeal)
     current = dialog.current_appeal
@@ -254,6 +260,7 @@ async def _ensure_appeal_access(user: User, appeal: Appeal, db: AsyncSession) ->
     if dialog is not None:
         await ensure_channel_access(user, dialog.channel_id, db)
         await ensure_department_access(user, dialog.department_id, db)
+        ensure_own_access(user, dialog.assignee_id)
     return dialog
 
 

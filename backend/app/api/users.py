@@ -25,6 +25,7 @@ from app.rbac import (
     ACTION_MANAGE_USERS,
     SECTION_CHATS,
     SECTION_EMPLOYEES,
+    accessible_department_ids,
     load_user_rbac,
     require_permission,
     role_all_departments,
@@ -67,7 +68,9 @@ async def _load_role_for_grant(db: AsyncSession, role_id: int) -> AccessRole | N
     ).scalar_one_or_none()
 
 
-def _ensure_can_grant_role(actor: User, role_row: AccessRole | None) -> None:
+async def _ensure_can_grant_role(
+    db: AsyncSession, actor: User, role_row: AccessRole | None
+) -> None:
     """Non-admins cannot escalate: no admin role, no rights/scopes they lack."""
     if role_row is None or user_is_admin(actor):
         return
@@ -81,6 +84,14 @@ def _ensure_can_grant_role(actor: User, role_row: AccessRole | None) -> None:
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Нельзя выдать роль с доступом ко всем отделам",
         )
+    role_departments = {rd.department_id for rd in (role_row.department_access or [])}
+    if not role_row.all_departments and role_departments:
+        allowed = await accessible_department_ids(actor, db)
+        if allowed is not None and not role_departments.issubset(set(allowed)):
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Нельзя выдать роль с недоступными вам отделами",
+            )
     extra = {p.code for p in (role_row.permissions or [])} - user_permissions(actor)
     if extra:
         raise HTTPException(
@@ -151,7 +162,7 @@ async def create_user(
             raise HTTPException(status_code=400, detail="Роль не найдена")
         if role_row.slug in {Role.ADMIN.value, Role.OPERATOR.value, Role.VIEWER.value}:
             legacy_role = role_row.slug
-    _ensure_can_grant_role(current, role_row)
+    await _ensure_can_grant_role(db, current, role_row)
 
     user = User(
         email=email,
@@ -203,7 +214,7 @@ async def update_user(
             raise HTTPException(status_code=400, detail="Роль не найдена")
         if user.id == current.id and role_row.slug != Role.ADMIN.value and user.role == Role.ADMIN.value:
             raise HTTPException(status_code=400, detail="Cannot demote yourself")
-        _ensure_can_grant_role(current, role_row)
+        await _ensure_can_grant_role(db, current, role_row)
         user.access_role_id = role_row.id
         granted_role = role_row
         if role_row.slug in {Role.ADMIN.value, Role.OPERATOR.value, Role.VIEWER.value}:
@@ -219,7 +230,7 @@ async def update_user(
             )
         ).scalar_one_or_none()
         if role_row is not None:
-            _ensure_can_grant_role(current, role_row)
+            await _ensure_can_grant_role(db, current, role_row)
             user.access_role_id = role_row.id
             granted_role = role_row
         elif not user_is_admin(current):
