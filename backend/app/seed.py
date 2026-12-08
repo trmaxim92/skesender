@@ -25,7 +25,6 @@ from app.models import (
     SystemNews,
     TemplateKind,
     User,
-    UserDepartment,
 )
 from app.presence import seed_presence_statuses
 from app.rbac import (
@@ -221,20 +220,6 @@ async def seed_database(session: AsyncSession) -> None:
         ).scalars().all()
         for u in orphans:
             u.presence_status_id = online.id
-
-    for email, _name, _role in demo_users:
-        u = (await session.execute(select(User).where(User.email == email))).scalar_one_or_none()
-        if u is None:
-            continue
-        exists_ud = (
-            await session.execute(
-                select(UserDepartment).where(
-                    UserDepartment.user_id == u.id, UserDepartment.department_id == dept.id
-                )
-            )
-        ).scalar_one_or_none()
-        if exists_ud is None:
-            session.add(UserDepartment(user_id=u.id, department_id=dept.id))
 
     closed = await session.execute(
         select(MessageTemplate)
