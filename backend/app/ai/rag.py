@@ -215,6 +215,9 @@ def _score(query: str, title: str, body: str) -> int:
         "фотоконтрол",
         "ограничен",
         "доступ",
+        "регистрац",
+        "реквизит",
+        "вывест",
     ):
         if key in q and key in title_l:
             score += 8
