@@ -309,11 +309,11 @@ async def _send_system_reply(
         .where(Dialog.id == dialog.id)
     )
     dialog_loaded = result.scalar_one_or_none()
-    msg = await session.get(
-        ChatMessage,
-        msg_id,
-        options=(selectinload(ChatMessage.attachments),),
-    )
+    msg = await session.get(ChatMessage, msg_id)
+    if msg is not None:
+        # session.get may return a cached instance and ignore loader options —
+        # force-load attachments before serializing (avoids lazy load in async).
+        await session.refresh(msg, attribute_names=["attachments"])
     if dialog_loaded is not None and msg is not None:
         transport = dialog_loaded.channel.transport if dialog_loaded.channel else channel.transport
         await emit_event(message_created_event(dialog_loaded, msg, transport))
