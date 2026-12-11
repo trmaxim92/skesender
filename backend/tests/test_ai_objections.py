@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
-from app.ai.pipeline import PRIMARY_DEFAULT, _intent_allows_auto, _is_simple_greeting
+from app.ai.pipeline import (
+    PRIMARY_DEFAULT,
+    _clean_reply,
+    _intent_allows_auto,
+    _is_simple_greeting,
+    _parse_llm_json,
+)
 from app.ai.rag import _score, is_no_orders_query, is_price_objection
 
 _OBJECTION_TITLE = "Отработка возражения: «У вас высокая комиссия парка»"
@@ -72,3 +78,36 @@ def test_greeting_with_slang_is_still_greeting() -> None:
 def test_greeting_with_real_question_goes_to_llm() -> None:
     assert _is_simple_greeting("Привет, какие тарифы?") is False
     assert _is_simple_greeting("Привет какие тарифы") is False
+
+
+def test_reply_drops_service_fields() -> None:
+    assert _clean_reply("Вот данные для регистрации. needs_human=false") == (
+        "Вот данные для регистрации."
+    )
+
+
+def test_truncated_json_recovers_reply_and_flags() -> None:
+    raw = (
+        '{"reply":"Для регистрации нужны ФИО и телефон","confidence":85,'
+        '"intent":"faq","needs_human":false'
+    )
+    parsed = _parse_llm_json(raw)
+    assert parsed["reply"] == "Для регистрации нужны ФИО и телефон"
+    assert parsed["confidence"] == 85
+    assert parsed["intent"] == "faq"
+    assert parsed["needs_human"] is False
+
+
+def test_registration_query_prefers_registration_article() -> None:
+    query = "Как зарегистрироваться"
+    registration = _score(
+        query,
+        "Регистрация в парке «Космо»: какие данные и документы нужны",
+        "Регистрация и подключение через парк: данные, документы.",
+    )
+    payout = _score(
+        query,
+        "Яндекс Про: выплаты, как вывести деньги на карту, документы и поддержка",
+        "Вывод денег на карту и реквизиты.",
+    )
+    assert registration > payout

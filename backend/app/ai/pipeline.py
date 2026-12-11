@@ -177,6 +177,23 @@ def _is_simple_greeting(text: str) -> bool:
     return not any(word in _GREETING_QUESTION_WORDS for word in rest)
 
 
+_SERVICE_TAIL_RE = re.compile(
+    r"\s*(?:needs_human|confidence|intent|citations)\s*[:=]\s*\"?[^\s\"}]*\"?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _clean_reply(reply: str) -> str:
+    """Drop service fields the model may append to the client-facing text."""
+    text = (reply or "").strip()
+    for _ in range(3):
+        stripped = _SERVICE_TAIL_RE.sub("", text).strip()
+        if stripped == text:
+            break
+        text = stripped
+    return text
+
+
 def _trim_fluff(reply: str) -> str:
     cleaned = _FLUFF_SENTENCE_RE.sub(" ", reply or "")
     cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
@@ -234,8 +251,26 @@ def _parse_llm_json(raw: str) -> dict[str, Any]:
                 return data
         except json.JSONDecodeError:
             pass
+    # Lenient recovery: pull fields out of malformed / truncated JSON.
+    reply_m = re.search(r'"reply"\s*:\s*"((?:[^"\\]|\\.)*)"', text, re.S)
+    if reply_m:
+        raw_reply = reply_m.group(1)
+        try:
+            reply = json.loads(f'"{raw_reply}"')
+        except json.JSONDecodeError:
+            reply = raw_reply.replace('\\n', "\n").replace('\\"', '"')
+        conf_m = re.search(r'"confidence"\s*:\s*(\d{1,3})', text)
+        intent_m = re.search(r'"intent"\s*:\s*"([^"]+)"', text)
+        human_m = re.search(r'"needs_human"\s*:\s*(true|false)', text, re.IGNORECASE)
+        return {
+            "reply": _clean_reply(reply)[:4000],
+            "confidence": int(conf_m.group(1)) if conf_m else 40,
+            "intent": intent_m.group(1).strip().lower() if intent_m else "other",
+            "needs_human": human_m.group(1).lower() == "true" if human_m else True,
+            "citations": [],
+        }
     return {
-        "reply": text[:4000],
+        "reply": _clean_reply(text)[:4000],
         "confidence": 40,
         "intent": "other",
         "needs_human": True,
@@ -627,7 +662,8 @@ async def process_inbound_message(
             model=(profile.gigachat_model or runtime.default_model or "GigaChat"),
             # Factual tariff/commission answers: stick closer to KB text.
             temperature=0.1 if tariff_mode else None,
-            max_tokens=max(int(runtime.max_tokens or 512), 900) if tariff_mode else None,
+            # JSON envelope + reply needs room; 512 truncates and breaks parsing.
+            max_tokens=max(int(runtime.max_tokens or 512), 1200),
             cfg=runtime,
         )
     except GigaChatError:
@@ -635,7 +671,7 @@ async def process_inbound_message(
         return None
 
     parsed = _parse_llm_json(raw)
-    reply = _trim_fluff(str(parsed.get("reply") or "").strip())
+    reply = _trim_fluff(_clean_reply(str(parsed.get("reply") or "")))
     if not reply:
         return None
     confidence = _normalize_confidence(parsed.get("confidence"))
