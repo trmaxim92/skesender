@@ -214,6 +214,7 @@ def _score(query: str, title: str, body: str) -> int:
         "рейтинг",
         "фотоконтрол",
         "ограничен",
+        "доступ",
     ):
         if key in q and key in title_l:
             score += 8
@@ -297,9 +298,11 @@ async def retrieve_context(
         ranked.sort(key=lambda x: x[0], reverse=True)
         tariff_q = is_tariff_query(query)
         top_score = ranked[0][0] if ranked else 0
-        # Keep only competitive hits so a weak token match (e.g. «заказов»)
-        # does not drag unrelated tariff text into a «нет заказов» question.
-        min_keep = max(2, top_score - 3) if top_score > 0 else 1
+        # Keep the champion plus closely competitive and clearly relevant
+        # (>= half of the top score) articles, so answers can cite several KB
+        # sources instead of one — but weak token matches (e.g. «заказов»)
+        # still do not drag unrelated tariff text into a «нет заказов» question.
+        min_keep = min(max(2, top_score - 3), max(3, top_score // 2)) if top_score > 0 else 1
         kept = 0
         for score, article, plain in ranked:
             if score <= 0 and query.strip():
