@@ -98,6 +98,13 @@ def test_truncated_json_recovers_reply_and_flags() -> None:
     assert parsed["needs_human"] is False
 
 
+def test_unquoted_flags_are_recovered() -> None:
+    raw = '{"reply":"Для подключения нужны ФИО и телефон. needs_human=false'
+    parsed = _parse_llm_json(raw)
+    assert parsed["reply"] == "Для подключения нужны ФИО и телефон."
+    assert parsed["needs_human"] is False
+
+
 def test_registration_query_prefers_registration_article() -> None:
     query = "Как зарегистрироваться"
     registration = _score(

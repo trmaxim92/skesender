@@ -253,15 +253,28 @@ def _parse_llm_json(raw: str) -> dict[str, Any]:
             pass
     # Lenient recovery: pull fields out of malformed / truncated JSON.
     reply_m = re.search(r'"reply"\s*:\s*"((?:[^"\\]|\\.)*)"', text, re.S)
+    raw_reply = ""
     if reply_m:
         raw_reply = reply_m.group(1)
+    else:
+        # Truncated reply: take everything after "reply":" and strip service tails.
+        tail_m = re.search(r'"reply"\s*:\s*"([\s\S]+)$', text)
+        if tail_m:
+            raw_reply = tail_m.group(1).split('",')[0]
+    if raw_reply:
         try:
             reply = json.loads(f'"{raw_reply}"')
         except json.JSONDecodeError:
             reply = raw_reply.replace('\\n', "\n").replace('\\"', '"')
-        conf_m = re.search(r'"confidence"\s*:\s*(\d{1,3})', text)
-        intent_m = re.search(r'"intent"\s*:\s*"([^"]+)"', text)
-        human_m = re.search(r'"needs_human"\s*:\s*(true|false)', text, re.IGNORECASE)
+        conf_m = re.search(r'"confidence"\s*:\s*(\d{1,3})', text) or re.search(
+            r"(?<![a-z_])confidence\s*[:=]\s*(\d{1,3})", text, re.IGNORECASE
+        )
+        intent_m = re.search(r'"intent"\s*:\s*"([^"]+)"', text) or re.search(
+            r"(?<![a-z_])intent\s*[:=]\s*\"?([a-z_]+)", text, re.IGNORECASE
+        )
+        human_m = re.search(r'"needs_human"\s*:\s*(true|false)', text, re.IGNORECASE) or re.search(
+            r"(?<![a-z_])needs_human\s*[:=]\s*(true|false)", text, re.IGNORECASE
+        )
         return {
             "reply": _clean_reply(reply)[:4000],
             "confidence": int(conf_m.group(1)) if conf_m else 40,
