@@ -216,6 +216,7 @@ _ONBOARDING_MARKERS = (
     "хочу работать",
     "хочу подключ",
     "как подключ",
+    "как зарегистр",
     "как устроит",
     "устроиться в",
     "стать водител",
@@ -230,6 +231,9 @@ _ONBOARDING_MARKERS = (
 
 def _is_onboarding_query(text: str) -> bool:
     t = (text or "").lower()
+    # Registration inside Yandex Pro is a different topic — not park onboarding.
+    if "яндекс" in t:
+        return False
     return any(k in t for k in _ONBOARDING_MARKERS)
 
 
