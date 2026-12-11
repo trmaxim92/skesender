@@ -105,6 +105,22 @@ def test_unquoted_flags_are_recovered() -> None:
     assert parsed["needs_human"] is False
 
 
+def test_plain_text_answer_is_not_rejected() -> None:
+    raw = "Здравствуйте! Для регистрации нужны ФИО, телефон и фото документов."
+    parsed = _parse_llm_json(raw)
+    assert parsed["reply"] == raw
+    assert parsed["_degraded"] is True
+
+
+def test_reply_drops_internal_article_references() -> None:
+    text = (
+        "Для регистрации нужны ФИО и телефон. "
+        "Подробности — в статье «Регистрация в парке «Космо»: какие данные нужны». "
+        "Подробности — в статье «Регистрация в парке «Космо»: какие данные нужны»."
+    )
+    assert _clean_reply(text) == "Для регистрации нужны ФИО и телефон."
+
+
 def test_registration_query_prefers_registration_article() -> None:
     query = "Как зарегистрироваться"
     registration = _score(

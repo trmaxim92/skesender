@@ -182,16 +182,45 @@ _SERVICE_TAIL_RE = re.compile(
     re.IGNORECASE,
 )
 
+# The client must never see internal KB references or source notes.
+_INTERNAL_REF_MARKERS = (
+    "в статье",
+    "статье «",
+    "базе знаний",
+    "базы знаний",
+    "источник",
+)
+_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+
+
+def _strip_internal_refs(text: str) -> str:
+    """Remove KB citations/source notes and duplicate sentences from the reply."""
+    parts = _SENTENCE_SPLIT_RE.split(text or "")
+    kept: list[str] = []
+    seen: set[str] = set()
+    for part in parts:
+        sentence = part.strip()
+        if not sentence:
+            continue
+        low = sentence.lower()
+        if any(marker in low for marker in _INTERNAL_REF_MARKERS):
+            continue
+        if low in seen:
+            continue
+        seen.add(low)
+        kept.append(sentence)
+    return " ".join(kept).strip()
+
 
 def _clean_reply(reply: str) -> str:
-    """Drop service fields the model may append to the client-facing text."""
+    """Drop service fields and internal references from the client-facing text."""
     text = (reply or "").strip()
     for _ in range(3):
         stripped = _SERVICE_TAIL_RE.sub("", text).strip()
         if stripped == text:
             break
         text = stripped
-    return text
+    return _strip_internal_refs(text)
 
 
 def _trim_fluff(reply: str) -> str:
@@ -288,6 +317,8 @@ def _parse_llm_json(raw: str) -> dict[str, Any]:
         "intent": "other",
         "needs_human": True,
         "citations": [],
+        # Model ignored the JSON envelope but wrote a plain-text answer.
+        "_degraded": True,
     }
 
 
@@ -690,6 +721,13 @@ async def process_inbound_message(
     confidence = _normalize_confidence(parsed.get("confidence"))
     intent = str(parsed.get("intent") or "other").strip().lower()[:64]
     needs_human = bool(parsed.get("needs_human", True))
+    # The model sometimes answers with plain text instead of JSON. If the
+    # answer is substantive and grounded in KB, treat it as a normal reply.
+    if parsed.get("_degraded") and has_rag and len(reply) >= 60:
+        needs_human = False
+        confidence = max(confidence, 75)
+        if intent in {"", "other"}:
+            intent = "faq"
     # Sber-style RAG gate: no knowledge context → escalate, never auto.
     if not has_rag:
         needs_human = True
