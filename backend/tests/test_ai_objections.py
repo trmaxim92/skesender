@@ -47,3 +47,18 @@ def test_objection_intent_is_always_auto_eligible() -> None:
 def test_new_price_objection_markers() -> None:
     assert is_price_objection("Я переплачиваю, зачем мне парк") is True
     assert is_price_objection("Это невыгодно по комиссии") is True
+
+
+def test_topic_title_wins_on_cancellation_question() -> None:
+    query = "Что будет за отмену заказа"
+    answer = _score(
+        query,
+        "Отмена заказа и работа с заказами: правила и приоритет",
+        "Отмены и пропуски влияют на приоритет.",
+    )
+    generic = _score(
+        query,
+        "Мало заказов в Яндекс Про: причины снижения количества поездок",
+        "Количество заказов зависит от спроса. Пропуски и отмены влияют на приоритет.",
+    )
+    assert answer > generic

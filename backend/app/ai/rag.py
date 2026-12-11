@@ -199,6 +199,10 @@ def _score(query: str, title: str, body: str) -> int:
     # Prefer dedicated objection scripts over plain tariff articles.
     if (is_price_objection(q) or is_no_orders_query(q)) and "возражен" in title_l:
         score += 10
+    # Topic-specific titles should beat long generic articles on the same words.
+    for key in ("отмен", "блокиров", "лиценз", "ндфл", "налог", "выплат", "самозанят", "доход"):
+        if key in q and key in title_l:
+            score += 8
     # Weak single body-token hits are noise.
     if title_hits == 0 and body_hits <= 1 and score < 5:
         return 0
