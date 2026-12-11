@@ -481,7 +481,7 @@ async function review(id: number, st: 'approved' | 'rejected') {
             />
           </label>
           <label class="block">
-            <span :class="labelClass">Макс. автоответов в диалоге</span>
+            <span :class="labelClass">Макс. автоответов за обращение (0 — без лимита)</span>
             <input
               v-model.number="profile.max_auto_replies_per_dialog"
               type="number"

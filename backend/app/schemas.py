@@ -1189,7 +1189,7 @@ class AiProfileOut(BaseModel):
     mode: str = "hybrid"
     system_prompt: str = ""
     auto_confidence_min: int = 75
-    max_auto_replies_per_dialog: int = 3
+    max_auto_replies_per_dialog: int = 10
     gigachat_model: str = "GigaChat"
     primary_intents: str = "faq,status,hours,greeting,thanks"
 

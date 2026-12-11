@@ -286,15 +286,25 @@ def _build_prompt(
     ]
 
 
-async def _count_auto_replies(session: AsyncSession, dialog_id: int) -> int:
-    result = await session.execute(
+async def _count_auto_replies(session: AsyncSession, dialog: Dialog) -> int:
+    """Substantive auto-replies inside the current appeal (greetings excluded).
+
+    Per-appeal scope resets naturally when a new appeal opens; counting the whole
+    dialog lifetime made the bot go silent after a few answers for good.
+    """
+    stmt = (
         select(func.count())
         .select_from(AiSuggestion)
+        .join(ChatMessage, ChatMessage.id == AiSuggestion.message_id)
         .where(
-            AiSuggestion.dialog_id == dialog_id,
+            AiSuggestion.dialog_id == dialog.id,
             AiSuggestion.status == AiSuggestionStatus.AUTO_SENT.value,
+            func.lower(func.coalesce(AiSuggestion.intent, "")) != "greeting",
         )
     )
+    if dialog.current_appeal_id is not None:
+        stmt = stmt.where(ChatMessage.appeal_id == dialog.current_appeal_id)
+    result = await session.execute(stmt)
     return int(result.scalar_one() or 0)
 
 
@@ -647,9 +657,13 @@ async def process_inbound_message(
         and intent_tokens & {"greeting", "thanks"}
     ):
         can_auto = mode in {AiAgentMode.HYBRID.value, AiAgentMode.AUTO.value}
+    auto_limit = int(profile.max_auto_replies_per_dialog or 0)
+    auto_count = 0
+    cap_reached = False
     if can_auto:
-        auto_count = await _count_auto_replies(session, dialog_id)
-        if auto_count >= int(profile.max_auto_replies_per_dialog or 10):
+        auto_count = await _count_auto_replies(session, dialog)
+        if auto_limit > 0 and auto_count >= auto_limit:
+            cap_reached = True
             can_auto = False
     if can_auto:
         # Idempotency: an AI reply already exists for this inbound message
@@ -672,7 +686,7 @@ async def process_inbound_message(
             can_auto = False
     logger.info(
         "AI decide dialog=%s msg=%s intent=%s conf=%s needs_human=%s has_rag=%s "
-        "dup=%s can_auto=%s",
+        "dup=%s can_auto=%s auto_count=%s auto_limit=%s cap=%s",
         dialog_id,
         message_id,
         intent,
@@ -681,6 +695,9 @@ async def process_inbound_message(
         has_rag,
         block_duplicate_auto,
         can_auto,
+        auto_count,
+        auto_limit,
+        cap_reached,
     )
 
     channel = dialog.channel
