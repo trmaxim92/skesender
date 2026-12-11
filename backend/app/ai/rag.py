@@ -200,7 +200,21 @@ def _score(query: str, title: str, body: str) -> int:
     if (is_price_objection(q) or is_no_orders_query(q)) and "возражен" in title_l:
         score += 10
     # Topic-specific titles should beat long generic articles on the same words.
-    for key in ("отмен", "блокиров", "лиценз", "ндфл", "налог", "выплат", "самозанят", "доход"):
+    for key in (
+        "отмен",
+        "блокиров",
+        "лиценз",
+        "ндфл",
+        "налог",
+        "выплат",
+        "самозанят",
+        "доход",
+        "распредел",
+        "спрос",
+        "рейтинг",
+        "фотоконтрол",
+        "ограничен",
+    ):
         if key in q and key in title_l:
             score += 8
     # Weak single body-token hits are noise.
