@@ -134,3 +134,18 @@ def test_registration_query_prefers_registration_article() -> None:
         "Вывод денег на карту и реквизиты.",
     )
     assert registration > payout
+
+
+def test_insurance_query_prefers_matching_article() -> None:
+    query = "Что такое ОСГОП"
+    osgop = _score(
+        query,
+        "ОСГОП: зачем нужен полис, как оформить и уведомить",
+        "Полис защищает пассажира.",
+    )
+    osago = _score(
+        query,
+        "ОСАГО на 1 день через Яндекс Про: как оформить и сколько стоит",
+        "ОСАГО страхует водителя.",
+    )
+    assert osgop > osago
