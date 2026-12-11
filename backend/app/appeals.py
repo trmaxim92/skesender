@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -12,7 +12,15 @@ from app.appeal_statuses import (
     get_default_closed_status,
     get_default_open_status,
 )
-from app.models import Appeal, AppealStatus, Contact, Dialog, utcnow
+from app.models import (
+    AiSuggestion,
+    AiSuggestionStatus,
+    Appeal,
+    AppealStatus,
+    Contact,
+    Dialog,
+    utcnow,
+)
 
 
 async def ensure_open_appeal(session: AsyncSession, dialog: Dialog) -> Appeal:
@@ -67,6 +75,18 @@ async def ensure_open_appeal(session: AsyncSession, dialog: Dialog) -> Appeal:
             # Resume AI for the new appeal cycle.
             if hasattr(dialog, "ai_paused"):
                 dialog.ai_paused = False
+            # Drafts from the previous cycle are stale — never show or act on them.
+            await session.execute(
+                update(AiSuggestion)
+                .where(
+                    AiSuggestion.dialog_id == dialog.id,
+                    AiSuggestion.status == AiSuggestionStatus.PENDING.value,
+                )
+                .values(
+                    status=AiSuggestionStatus.REJECTED.value,
+                    resolved_at=utcnow(),
+                )
+            )
             await session.flush()
             created_new = True
     except IntegrityError:

@@ -267,9 +267,29 @@ async def reject_suggestion(
         status=AiSuggestionStatus.REJECTED.value,
         user_id=user.id,
     )
-    from app.ai.handoff import pause_ai_for_dialog
+    # Pause the bot only when this draft is the live one for the current appeal.
+    # Rejecting a stale card from a closed/older appeal must not silence the AI.
+    pause_ai = False
+    dialog = await db.get(Dialog, suggestion.dialog_id)
+    if dialog is not None:
+        msg = await db.get(ChatMessage, suggestion.message_id)
+        if msg is not None and msg.appeal_id == dialog.current_appeal_id:
+            newer = await db.scalar(
+                select(ChatMessage.id)
+                .where(
+                    ChatMessage.dialog_id == dialog.id,
+                    ChatMessage.direction == MessageDirection.IN.value,
+                    ChatMessage.id > suggestion.message_id,
+                    ChatMessage.deleted_at.is_(None),
+                    ChatMessage.is_internal.is_(False),
+                )
+                .limit(1)
+            )
+            pause_ai = newer is None
+    if pause_ai:
+        from app.ai.handoff import pause_ai_for_dialog
 
-    await pause_ai_for_dialog(db, suggestion.dialog_id, reason="suggestion_rejected")
+        await pause_ai_for_dialog(db, suggestion.dialog_id, reason="suggestion_rejected")
     await db.commit()
     await db.refresh(suggestion)
     return AiSuggestionOut.model_validate(suggestion)
