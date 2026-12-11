@@ -146,13 +146,53 @@ _SELF_REGISTRATION_RE = re.compile(
 )
 
 
+_NAME_RE = re.compile(
+    r"^[А-ЯЁ][А-ЯЁа-яё\-]{1,}(?:\s+[А-ЯЁ][А-ЯЁа-яё\-]{1,}){1,2}$"
+)
+_SELF_DATA = (
+    "ФИО, номер телефона, адрес регистрации, фото водительского удостоверения "
+    "и СТС с двух сторон"
+)
+_IP_DATA = (
+    "ФИО, номер телефона, адрес регистрации, ИНН, адрес фактического проживания, "
+    "адрес регистрации ИП, электронную почту и систему налогообложения, "
+    "а также фото водительского удостоверения и СТС с двух сторон"
+)
+_STATUS_ANSWER_RE = re.compile(
+    r"^\s*(?:да[,!.]?\s*)?(?:я\s+|у\s+меня\s+)?"
+    r"(?P<status>самозанят\w*|ип|индивидуальн\w*\s+предпринимател\w*)"
+    r"\s*[.!]?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _looks_like_person_name(text: str) -> bool:
+    t = re.sub(r"[\s.,!?;:]+$", "", (text or "").strip())
+    if not t or any(ch.isdigit() for ch in t):
+        return False
+    return bool(_NAME_RE.match(t))
+
+
 def _looks_like_personal_data(text: str) -> bool:
     t = (text or "").lower()
     if _PHONE_RE.search(t):
         return True
     if any(k in t for k in ("инн", "снилс", "паспорт", "адрес регистрации")):
         return True
-    return "@" in t and "." in t
+    if "@" in t and "." in t:
+        return True
+    return _looks_like_person_name(text)
+
+
+def _detect_registration_status(text: str) -> str | None:
+    """Only a short answer like «самозанятый» / «я ИП», not a general question."""
+    match = _STATUS_ANSWER_RE.match((text or "").strip())
+    if not match:
+        return None
+    value = match.group("status").lower()
+    if value.startswith("самозанят"):
+        return "self"
+    return "ip"
 
 
 def _is_photo_only(text: str, attachment_count: int) -> bool:
@@ -620,6 +660,7 @@ async def process_inbound_message(
         return None
 
     operator_request = _wants_operator(inbound_text)
+    onboarding_mode = _is_onboarding_query(inbound_text)
 
     async def _send_direct(
         reply: str,
@@ -816,7 +857,32 @@ async def process_inbound_message(
             needs_human=True,
         )
 
-    onboarding_mode = _is_onboarding_query(inbound_text)
+    # Onboarding: status is known / they want to join the park.
+    if registration_context or onboarding_mode:
+        status = _detect_registration_status(inbound_text)
+        name = (dialog.contact_name or "").strip()
+        prefix = f"{name}, " if name else ""
+        if status is not None:
+            data = _SELF_DATA if status == "self" else _IP_DATA
+            who = "самозанятый" if status == "self" else "ИП"
+            return await _send_direct(
+                f"{prefix}отлично, для подключения как {who} нужны: {data}. "
+                "Пришлите данные сюда — проверим и подключим. Или оформитесь "
+                f"самостоятельно по ссылке: {REGISTRATION_LINK}",
+                intent="faq",
+                confidence=95,
+            )
+        if onboarding_mode:
+            return await _send_direct(
+                f"{prefix}мы подключаем самозанятых и ИП. Вы самозанятый или ИП? "
+                "Для подключения понадобятся ФИО, телефон, адрес регистрации "
+                "и фото водительского удостоверения и СТС с двух сторон. "
+                "Можно прислать данные сюда — или оформиться самостоятельно "
+                f"по ссылке: {REGISTRATION_LINK}",
+                intent="faq",
+                confidence=95,
+            )
+
     chunks = await retrieve_context(
         session,
         department_id=dialog.department_id,

@@ -6,10 +6,12 @@ from app.ai.pipeline import (
     PRIMARY_DEFAULT,
     REGISTRATION_LINK,
     _clean_reply,
+    _detect_registration_status,
     _intent_allows_auto,
     _is_onboarding_query,
     _is_photo_only,
     _is_simple_greeting,
+    _looks_like_person_name,
     _looks_like_personal_data,
     _mentions_registration,
     _parse_llm_json,
@@ -186,3 +188,18 @@ def test_onboarding_queries_are_detected() -> None:
     assert _is_onboarding_query("Как подключиться к вам?") is True
     assert _is_onboarding_query("Хочу к вам устроиться") is True
     assert _is_onboarding_query("Какая комиссия у вас?") is False
+
+
+def test_person_name_is_personal_data() -> None:
+    assert _looks_like_person_name("Тряпкин МАксим Петрович") is True
+    assert _looks_like_person_name("Тряпкин Максим") is True
+    assert _looks_like_person_name("Как зарегистрироваться") is False
+    assert _looks_like_personal_data("Тряпкин МАксим Петрович") is True
+
+
+def test_status_answer_is_detected() -> None:
+    assert _detect_registration_status("Самозанятый") == "self"
+    assert _detect_registration_status("Я самозанятый") == "self"
+    assert _detect_registration_status("У меня ИП") == "ip"
+    assert _detect_registration_status("Можно работать без самозанятости?") is None
+    assert _detect_registration_status("Чем отличается самозанятый от ИП?") is None
