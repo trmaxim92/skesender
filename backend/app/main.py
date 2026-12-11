@@ -1,4 +1,4 @@
-﻿import logging
+﻿﻿import logging
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -958,7 +958,7 @@ async def ensure_schema() -> None:
                     temperature VARCHAR(16) NOT NULL DEFAULT '0.3',
                     max_tokens INTEGER NOT NULL DEFAULT 512,
                     repetition_penalty VARCHAR(16) NOT NULL DEFAULT '1.0',
-                    max_reply_words INTEGER NOT NULL DEFAULT 80,
+                    max_reply_words INTEGER NOT NULL DEFAULT 150,
                     require_rag_for_auto BOOLEAN NOT NULL DEFAULT TRUE,
                     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                 )
@@ -986,7 +986,7 @@ async def ensure_schema() -> None:
         await conn.execute(
             text(
                 "ALTER TABLE ai_global_settings ADD COLUMN IF NOT EXISTS max_reply_words "
-                "INTEGER NOT NULL DEFAULT 80"
+                "INTEGER NOT NULL DEFAULT 150"
             )
         )
         await conn.execute(

@@ -26,6 +26,10 @@ const canWrite = computed(() => auth.can('action.write'))
 
 const departments = ref<Department[]>([])
 const departmentId = ref<number | null>(null)
+const selectedDepartmentName = computed(
+  () => departments.value.find((d) => d.id === departmentId.value)?.name ?? '',
+)
+const AI_DEPARTMENT_KEY = 'skysender.ai.settings.department'
 const globalSettings = ref<ApiAiGlobalSettings | null>(null)
 const clientSecret = ref('')
 const profile = ref<ApiAiProfile | null>(null)
@@ -51,7 +55,9 @@ const btnGhost =
 async function loadDepartments() {
   departments.value = (await listDepartmentsRequest()).map(mapDepartment)
   if (departmentId.value == null && departments.value.length) {
-    departmentId.value = departments.value[0].id
+    const saved = Number(window.localStorage.getItem(AI_DEPARTMENT_KEY) || '')
+    const restored = departments.value.find((d) => d.id === saved)
+    departmentId.value = restored?.id ?? departments.value[0].id
   }
 }
 
@@ -95,7 +101,10 @@ onMounted(async () => {
   }
 })
 
-watch(departmentId, () => {
+watch(departmentId, (value) => {
+  if (value != null) {
+    window.localStorage.setItem(AI_DEPARTMENT_KEY, String(value))
+  }
   void loadDepartmentData()
 })
 
@@ -445,6 +454,9 @@ async function review(id: number, st: 'approved' | 'rejected') {
             :disabled="!canWrite"
           />
           Включить ИИ для отдела
+          <span v-if="selectedDepartmentName" class="text-muted">
+            «{{ selectedDepartmentName }}»
+          </span>
         </label>
         <div class="grid gap-3 sm:grid-cols-2">
           <label class="block">

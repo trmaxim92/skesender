@@ -1062,7 +1062,7 @@ class AiGlobalSettings(Base):
     temperature: Mapped[str] = mapped_column(String(16), default="0.3")  # stored as str for simplicity
     max_tokens: Mapped[int] = mapped_column(Integer, default=512)
     repetition_penalty: Mapped[str] = mapped_column(String(16), default="1.0")
-    max_reply_words: Mapped[int] = mapped_column(Integer, default=80)
+    max_reply_words: Mapped[int] = mapped_column(Integer, default=150)
     require_rag_for_auto: Mapped[bool] = mapped_column(Boolean, default=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow

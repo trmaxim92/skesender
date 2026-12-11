@@ -1265,7 +1265,7 @@ class AiGlobalSettingsOut(BaseModel):
     temperature: float = 0.3
     max_tokens: int = 512
     repetition_penalty: float = 1.0
-    max_reply_words: int = 80
+    max_reply_words: int = 150
     require_rag_for_auto: bool = True
     updated_at: datetime | None = None
 

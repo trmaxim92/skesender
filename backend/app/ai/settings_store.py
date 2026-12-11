@@ -76,7 +76,7 @@ def _row_to_runtime(row: AiGlobalSettings) -> AiRuntimeConfig:
         temperature=_as_float(getattr(row, "temperature", None), 0.3),
         max_tokens=max(16, min(_as_int(getattr(row, "max_tokens", None), 512), 4096)),
         repetition_penalty=_as_float(getattr(row, "repetition_penalty", None), 1.0),
-        max_reply_words=max(20, min(_as_int(getattr(row, "max_reply_words", None), 80), 300)),
+        max_reply_words=max(20, min(_as_int(getattr(row, "max_reply_words", None), 150), 300)),
         require_rag_for_auto=bool(getattr(row, "require_rag_for_auto", True)),
     )
 
@@ -115,7 +115,7 @@ def settings_public_dict(row: AiGlobalSettings) -> dict:
         "temperature": _as_float(getattr(row, "temperature", None), 0.3),
         "max_tokens": _as_int(getattr(row, "max_tokens", None), 512),
         "repetition_penalty": _as_float(getattr(row, "repetition_penalty", None), 1.0),
-        "max_reply_words": _as_int(getattr(row, "max_reply_words", None), 80),
+        "max_reply_words": _as_int(getattr(row, "max_reply_words", None), 150),
         "require_rag_for_auto": bool(getattr(row, "require_rag_for_auto", True)),
         "updated_at": row.updated_at,
     }

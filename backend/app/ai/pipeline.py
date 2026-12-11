@@ -551,7 +551,7 @@ async def process_inbound_message(
     )
     has_rag = bool(chunks)
     tariff_mode = is_tariff_query(inbound_text)
-    reply_words = int(runtime.max_reply_words or 80)
+    reply_words = int(runtime.max_reply_words or 150)
     # Listing tariffs from KB may need a bit more room — still no hard-coded facts.
     if tariff_mode:
         reply_words = max(reply_words, 180)
@@ -559,8 +559,8 @@ async def process_inbound_message(
         # Objection scripts need a couple of sentences, not a one-liner.
         reply_words = max(reply_words, 120)
     else:
-        # Prefer short factual answers for ordinary FAQ.
-        reply_words = min(reply_words, 60)
+        # Comprehensive FAQ answers: facts + explanation + recommendation.
+        reply_words = max(80, min(reply_words, 220))
     prompt = _build_prompt(
         profile=profile,
         dialog=dialog,
