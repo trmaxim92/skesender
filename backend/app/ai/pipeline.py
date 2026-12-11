@@ -172,6 +172,27 @@ def _wants_self_registration(text: str) -> bool:
     )
 
 
+_ONBOARDING_MARKERS = (
+    "хочу работать",
+    "хочу подключ",
+    "как подключ",
+    "как устроит",
+    "устроиться в",
+    "стать водител",
+    "хочу начать",
+    "как начать",
+    "работать в вашем",
+    "работать у вас",
+    "работать в парке",
+    "хочу к вам",
+)
+
+
+def _is_onboarding_query(text: str) -> bool:
+    t = (text or "").lower()
+    return any(k in t for k in _ONBOARDING_MARKERS)
+
+
 def _wants_operator(text: str) -> bool:
     raw = (text or "").strip()
     if not raw:
@@ -795,11 +816,16 @@ async def process_inbound_message(
             needs_human=True,
         )
 
+    onboarding_mode = _is_onboarding_query(inbound_text)
     chunks = await retrieve_context(
         session,
         department_id=dialog.department_id,
-        query=inbound_text,
-        limit=5 if is_tariff_query(inbound_text) else 4,
+        query=(
+            "как подключиться к парку регистрация данные документы самозанятый или ИП"
+            if onboarding_mode
+            else inbound_text
+        ),
+        limit=6 if onboarding_mode else (5 if is_tariff_query(inbound_text) else 4),
     )
     has_rag = bool(chunks)
     tariff_mode = is_tariff_query(inbound_text)

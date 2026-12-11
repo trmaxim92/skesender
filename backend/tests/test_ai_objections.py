@@ -7,6 +7,7 @@ from app.ai.pipeline import (
     REGISTRATION_LINK,
     _clean_reply,
     _intent_allows_auto,
+    _is_onboarding_query,
     _is_photo_only,
     _is_simple_greeting,
     _looks_like_personal_data,
@@ -178,3 +179,10 @@ def test_self_registration_choice() -> None:
     assert _wants_self_registration("Хочу зарегистрироваться сам") is True
     assert _wants_self_registration("оформлю сам") is True
     assert REGISTRATION_LINK.startswith("https://forms.fleet.yandex.ru/")
+
+
+def test_onboarding_queries_are_detected() -> None:
+    assert _is_onboarding_query("Хочу работать в вашем парке") is True
+    assert _is_onboarding_query("Как подключиться к вам?") is True
+    assert _is_onboarding_query("Хочу к вам устроиться") is True
+    assert _is_onboarding_query("Какая комиссия у вас?") is False
