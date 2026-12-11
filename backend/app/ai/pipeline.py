@@ -113,6 +113,65 @@ _FLUFF_SENTENCE_RE = re.compile(
 )
 
 
+# Self-registration form used by the park (Yandex Forms).
+REGISTRATION_LINK = (
+    "https://forms.fleet.yandex.ru/forms?ref_id=c4baf6a4aa5245af94412b78277e39ef"
+)
+_PHONE_RE = re.compile(
+    r"(?:\+7|8|7)[\s\-()]*\d{3}[\s\-()]*\d{3}[\s\-()]*\d{2}[\s\-()]*\d{2}"
+)
+_REGISTRATION_MARKERS = (
+    "регистрац",
+    "зарегистр",
+    "подключ",
+    "документ",
+    "оформ",
+    "данные",
+)
+_SELF_REGISTRATION_MARKERS = (
+    "сам зарегистр",
+    "сама зарегистр",
+    "самостоятельн",
+    "по ссылке",
+    "оформлю сам",
+    "оформлю сама",
+    "сам оформлю",
+    "сама оформлю",
+)
+_SELF_REGISTRATION_RE = re.compile(
+    r"(?:(?:сам|сама|самостоятельно|по\s+ссылке)[^.!?]{0,40}?"
+    r"(?:зарегистр|оформ|подключ))"
+    r"|(?:(?:зарегистр|оформ|подключ)[^.!?]{0,40}?(?:сам|сама|самостоятельно))",
+    re.IGNORECASE,
+)
+
+
+def _looks_like_personal_data(text: str) -> bool:
+    t = (text or "").lower()
+    if _PHONE_RE.search(t):
+        return True
+    if any(k in t for k in ("инн", "снилс", "паспорт", "адрес регистрации")):
+        return True
+    return "@" in t and "." in t
+
+
+def _is_photo_only(text: str, attachment_count: int) -> bool:
+    t = (text or "").strip().lower()
+    return attachment_count > 0 or t in {"фото", "📷 фото", "[фото]", "изображение"}
+
+
+def _mentions_registration(text: str) -> bool:
+    t = (text or "").lower()
+    return any(k in t for k in _REGISTRATION_MARKERS)
+
+
+def _wants_self_registration(text: str) -> bool:
+    t = (text or "").lower()
+    return bool(_SELF_REGISTRATION_RE.search(t)) or any(
+        k in t for k in _SELF_REGISTRATION_MARKERS
+    )
+
+
 def _wants_operator(text: str) -> bool:
     raw = (text or "").strip()
     if not raw:
@@ -487,7 +546,14 @@ async def process_inbound_message(
         return None
     if message.direction != MessageDirection.IN.value or message.is_internal:
         return None
-    if not (message.text or "").strip():
+    inbound_text = (message.text or "").strip()
+    attachment_count = 0
+    try:
+        await session.refresh(message, attribute_names=["attachments"])
+        attachment_count = len(message.attachments or [])
+    except Exception:
+        attachment_count = 0
+    if not inbound_text and not attachment_count:
         return None
 
     profile = await _load_profile(session, dialog.department_id)
@@ -534,25 +600,30 @@ async def process_inbound_message(
 
     operator_request = _wants_operator(inbound_text)
 
-    # Short greeting without LLM — always answer, never pause the dialog.
-    if _is_simple_greeting(inbound_text):
-        reply = "Здравствуйте! Чем могу помочь?"
+    async def _send_direct(
+        reply: str,
+        *,
+        intent: str,
+        confidence: int,
+        needs_human: bool = False,
+    ) -> PipelineResult:
+        """Send a deterministic reply (greeting, data acknowledgment) without LLM."""
         suggestion = AiSuggestion(
             dialog_id=dialog_id,
             message_id=message_id,
             department_id=dialog.department_id,
             status=AiSuggestionStatus.PENDING.value,
             draft_text=reply,
-            confidence=95,
-            intent="greeting",
-            needs_human=False,
+            confidence=confidence,
+            intent=intent,
+            needs_human=needs_human,
             sources_json="[]",
             raw_response_json=json.dumps(
                 {
                     "reply": reply,
-                    "confidence": 95,
-                    "intent": "greeting",
-                    "needs_human": False,
+                    "confidence": confidence,
+                    "intent": intent,
+                    "needs_human": needs_human,
                 },
                 ensure_ascii=False,
             ),
@@ -583,12 +654,23 @@ async def process_inbound_message(
                     await session.commit()
                     return PipelineResult(suggestion=suggestion, auto_sent=True)
             except Exception:
-                logger.exception("AI greeting send failed dialog=%s", dialog_id)
+                logger.exception(
+                    "AI direct send failed dialog=%s intent=%s", dialog_id, intent
+                )
                 suggestion = await session.get(AiSuggestion, suggestion_id)
                 if suggestion is not None:
                     suggestion.status = AiSuggestionStatus.PENDING.value
+                    suggestion.auto_sent_message_id = None
         await session.commit()
         return PipelineResult(suggestion=suggestion, auto_sent=False)
+
+    # Short greeting without LLM — always answer, never pause the dialog.
+    if _is_simple_greeting(inbound_text):
+        return await _send_direct(
+            "Здравствуйте! Чем могу помочь?",
+            intent="greeting",
+            confidence=95,
+        )
 
     async def _handoff_reply(
         *,
@@ -671,6 +753,48 @@ async def process_inbound_message(
             dept_slug = dept.slug or dept.name
 
     history = await _history(session, dialog_id)
+
+    # Registration flow: the client sends personal data / document photos.
+    # Acknowledge receipt without echoing the data and hand it to the manager.
+    recent_text = " ".join((m.text or "") for m in history[-6:])
+    registration_context = _mentions_registration(
+        inbound_text
+    ) or _mentions_registration(recent_text)
+    if registration_context and _wants_self_registration(inbound_text):
+        return await _send_direct(
+            "Можете оформиться самостоятельно: заполните заявку по ссылке "
+            f"{REGISTRATION_LINK}. После отправки её увидит менеджер парка "
+            "и поможет с подключением. Если удобнее — пришлите данные в чат, "
+            "и мы оформим всё сами.",
+            intent="faq",
+            confidence=95,
+        )
+    if registration_context and (
+        _looks_like_personal_data(inbound_text)
+        or _is_photo_only(inbound_text, attachment_count)
+        or any(
+            k in inbound_text.lower()
+            for k in (
+                "когда зарегистр",
+                "когда подключ",
+                "сколько ждать",
+                "что дальше",
+                "какой статус",
+            )
+        )
+    ):
+        name = (dialog.contact_name or "").strip()
+        prefix = f"{name}, " if name else ""
+        return await _send_direct(
+            f"{prefix}спасибо, данные приняты. Передаю менеджеру парка на проверку — "
+            "он свяжется с вами и подскажет следующий шаг. "
+            "Если хотите оформиться самостоятельно, заполните заявку по ссылке: "
+            f"{REGISTRATION_LINK}",
+            intent="faq",
+            confidence=95,
+            needs_human=True,
+        )
+
     chunks = await retrieve_context(
         session,
         department_id=dialog.department_id,

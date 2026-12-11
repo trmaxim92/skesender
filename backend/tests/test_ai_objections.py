@@ -4,10 +4,15 @@ from __future__ import annotations
 
 from app.ai.pipeline import (
     PRIMARY_DEFAULT,
+    REGISTRATION_LINK,
     _clean_reply,
     _intent_allows_auto,
+    _is_photo_only,
     _is_simple_greeting,
+    _looks_like_personal_data,
+    _mentions_registration,
     _parse_llm_json,
+    _wants_self_registration,
 )
 from app.ai.rag import _score, is_no_orders_query, is_price_objection
 
@@ -149,3 +154,27 @@ def test_insurance_query_prefers_matching_article() -> None:
         "ОСАГО страхует водителя.",
     )
     assert osgop > osago
+
+
+def test_detects_registration_data() -> None:
+    assert (
+        _looks_like_personal_data(
+            "Тряпкин Максим Петрович 79022300680 Инсар Чернышевского 5а"
+        )
+        is True
+    )
+    assert _looks_like_personal_data("ИНН 123456789012 адрес регистрации") is True
+    assert _looks_like_personal_data("Как зарегистрироваться?") is False
+
+
+def test_photo_and_registration_context() -> None:
+    assert _is_photo_only("📷 Фото", 0) is True
+    assert _is_photo_only("", 2) is True
+    assert _mentions_registration("Сейчас направлю данные для регистрации") is True
+    assert _mentions_registration("Какая комиссия у вас?") is False
+
+
+def test_self_registration_choice() -> None:
+    assert _wants_self_registration("Хочу зарегистрироваться сам") is True
+    assert _wants_self_registration("оформлю сам") is True
+    assert REGISTRATION_LINK.startswith("https://forms.fleet.yandex.ru/")
