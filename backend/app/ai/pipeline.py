@@ -14,7 +14,13 @@ from sqlalchemy.orm import selectinload
 
 from app.ai.gigachat import GigaChatError, chat_completion
 from app.ai.prompts import build_system_prompt, prompt_for_department_slug
-from app.ai.rag import RagChunk, is_price_objection, is_tariff_query, retrieve_context
+from app.ai.rag import (
+    RagChunk,
+    is_no_orders_query,
+    is_price_objection,
+    is_tariff_query,
+    retrieve_context,
+)
 from app.models import (
     AiAgentMode,
     AiDepartmentProfile,
@@ -43,6 +49,7 @@ PRIMARY_DEFAULT = {
     "conditions",
     "tariff",
     "tariffs",
+    "objection",
 }
 
 
@@ -59,6 +66,9 @@ def _intent_allows_auto(intent: str, primary: set[str]) -> bool:
     if not tokens:
         return False
     if tokens & primary:
+        return True
+    # Objection scripts live in the KB; the model must be allowed to use them.
+    if "objection" in tokens:
         return True
     # Models often return "faq|commission" — treat faq-family as auto-eligible.
     if "faq" in tokens and primary & {"faq", "commission", "conditions", "tariff", "tariffs"}:
@@ -240,6 +250,7 @@ def _build_prompt(
     department_slug: str | None,
     max_reply_words: int,
     tariff_mode: bool = False,
+    objection_mode: bool = False,
 ) -> list[dict[str, str]]:
     dept_prompt = (profile.system_prompt or "").strip() or prompt_for_department_slug(
         department_slug
@@ -269,6 +280,15 @@ def _build_prompt(
             "\nВажно: в базе могут быть несколько тарифов. Ответь только фактами из блока базы. "
             "Разделяй тарифы. Не смешивай комиссию парка и комиссию банка/вывода. "
             "Не считай «общую комиссию» суммированием разных строк.\n"
+        )
+    elif objection_mode:
+        extra = (
+            "\nВажно: клиент возражает (цена/комиссия/«нет заказов»/сравнение с другим парком). "
+            "Найди в базе статью «Отработка возражений» и ответь по ней: "
+            "1) коротко признай беспокойство; 2) объясни 1–2 факта из базы (от чего реально зависит); "
+            "3) задай один уточняющий вопрос или предложи следующий шаг. "
+            "Не перечисляй тарифы заново, не обещай скидки, не гарантируй количество заказов. "
+            "Если подходящей статьи в базе нет — needs_human=true.\n"
         )
     user = (
         f"Контакт: {contact}\n"
@@ -512,16 +532,9 @@ async def process_inbound_message(
             pause_reason="operator_command",
         )
 
-    # Price objection / negotiation — never dump the same tariff list again.
-    if is_price_objection(inbound_text):
-        return await _handoff_reply(
-            reply=(
-                "Понял вас. Менять комиссию в чате не могу — передаю менеджеру, "
-                "он ответит по вашему запросу."
-            ),
-            intent="objection",
-            pause_reason="price_objection",
-        )
+    # Price objection/negotiation is handled by the LLM with the KB
+    # «Отработка возражений» article instead of a canned handoff.
+    objection_mode = is_price_objection(inbound_text) or is_no_orders_query(inbound_text)
 
     dept_slug = None
     if dialog.department_id is not None:
@@ -542,6 +555,9 @@ async def process_inbound_message(
     # Listing tariffs from KB may need a bit more room — still no hard-coded facts.
     if tariff_mode:
         reply_words = max(reply_words, 180)
+    elif objection_mode:
+        # Objection scripts need a couple of sentences, not a one-liner.
+        reply_words = max(reply_words, 120)
     else:
         # Prefer short factual answers for ordinary FAQ.
         reply_words = min(reply_words, 60)
@@ -553,6 +569,7 @@ async def process_inbound_message(
         department_slug=dept_slug,
         max_reply_words=reply_words,
         tariff_mode=tariff_mode,
+        objection_mode=objection_mode,
     )
 
     try:

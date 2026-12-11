@@ -1087,7 +1087,7 @@ class AiDepartmentProfile(Base):
     gigachat_model: Mapped[str] = mapped_column(String(128), default="GigaChat")
     primary_intents: Mapped[str] = mapped_column(
         Text,
-        default="faq,status,hours,greeting,thanks",
+        default="faq,status,hours,greeting,thanks,objection",
     )
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(

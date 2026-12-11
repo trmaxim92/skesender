@@ -1191,7 +1191,7 @@ class AiProfileOut(BaseModel):
     auto_confidence_min: int = 75
     max_auto_replies_per_dialog: int = 10
     gigachat_model: str = "GigaChat"
-    primary_intents: str = "faq,status,hours,greeting,thanks"
+    primary_intents: str = "faq,status,hours,greeting,thanks,objection"
 
     model_config = {"from_attributes": True}
 

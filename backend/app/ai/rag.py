@@ -30,6 +30,13 @@ _TOPIC_EXPAND: dict[str, tuple[str, ...]] = {
     "комисс": ("комисс", "тариф", "процент", "списан", "условия"),
     "условия": ("условия", "тариф", "комисс", "списан"),
     "заказ": ("заказ", "поездок", "спрос", "яндекс"),
+    # Objection wording rarely mentions «комиссия» directly — expand to KB terms.
+    "дорого": ("дорого", "комисс", "тариф", "возражен", "условия"),
+    "дешевл": ("дешевл", "комисс", "возражен"),
+    "скидк": ("скидк", "комисс", "возражен", "условия"),
+    "конкурент": ("конкурент", "другой", "парк", "заказ", "возражен"),
+    "невыгод": ("невыгод", "комисс", "возражен", "условия"),
+    "возражен": ("возражен", "комисс", "тариф", "заказ", "условия"),
 }
 
 
@@ -108,6 +115,10 @@ def is_price_objection(query: str) -> bool:
         "высокая комисс",
         "комиссия высок",
         "слишком больш",
+        "переплачива",
+        "невыгод",
+        "нет смысла",
+        "зачем мне",
     )
     return any(m in q for m in markers)
 
@@ -185,6 +196,9 @@ def _score(query: str, title: str, body: str) -> int:
         # Avoid leaking tariff article into «нет заказов» via weak body hits.
         if any(k in title_l for k in ("комисс", "тариф")) and title_hits == 0:
             score = min(score, 1)
+    # Prefer dedicated objection scripts over plain tariff articles.
+    if (is_price_objection(q) or is_no_orders_query(q)) and "возражен" in title_l:
+        score += 10
     # Weak single body-token hits are noise.
     if title_hits == 0 and body_hits <= 1 and score < 5:
         return 0
