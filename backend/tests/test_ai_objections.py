@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from app.ai.pipeline import PRIMARY_DEFAULT, _intent_allows_auto
+from app.ai.pipeline import PRIMARY_DEFAULT, _intent_allows_auto, _is_simple_greeting
 from app.ai.rag import _score, is_no_orders_query, is_price_objection
 
 _OBJECTION_TITLE = "Отработка возражения: «У вас высокая комиссия парка»"
@@ -62,3 +62,13 @@ def test_topic_title_wins_on_cancellation_question() -> None:
         "Количество заказов зависит от спроса. Пропуски и отмены влияют на приоритет.",
     )
     assert answer > generic
+
+
+def test_greeting_with_slang_is_still_greeting() -> None:
+    assert _is_simple_greeting("Хай петушки") is True
+    assert _is_simple_greeting("Привет") is True
+
+
+def test_greeting_with_real_question_goes_to_llm() -> None:
+    assert _is_simple_greeting("Привет, какие тарифы?") is False
+    assert _is_simple_greeting("Привет какие тарифы") is False

@@ -121,21 +121,60 @@ def _wants_operator(text: str) -> bool:
     return bool(_OPERATOR_CMD_RE.match(raw))
 
 
+_GREETING_WORDS = {
+    "привет",
+    "здравствуйте",
+    "здравствуй",
+    "добрый",
+    "доброе",
+    "доброй",
+    "hi",
+    "hello",
+    "хай",
+    "салют",
+}
+
+# If a greeting is followed by a real question, the LLM must answer it.
+_GREETING_QUESTION_WORDS = {
+    "как",
+    "какие",
+    "какой",
+    "какая",
+    "сколько",
+    "где",
+    "когда",
+    "почему",
+    "что",
+    "можно",
+    "есть",
+    "тариф",
+    "тарифы",
+    "комиссия",
+    "комиссии",
+    "заказ",
+    "заказы",
+    "условия",
+    "подключ",
+    "выплат",
+    "работ",
+}
+
+
 def _is_simple_greeting(text: str) -> bool:
-    t = re.sub(r"[^\wа-яё]+", " ", (text or "").lower(), flags=re.IGNORECASE).strip()
-    return t in {
-        "привет",
-        "здравствуйте",
-        "здравствуй",
-        "добрый день",
-        "добрый вечер",
-        "доброе утро",
-        "доброй ночи",
-        "hi",
-        "hello",
-        "хай",
-        "салют",
-    }
+    raw = (text or "").strip()
+    if not raw:
+        return False
+    if "?" in raw:
+        return False
+    t = re.sub(r"[^\wа-яё]+", " ", raw.lower(), flags=re.IGNORECASE).strip()
+    tokens = [x for x in t.split() if x]
+    if not tokens or tokens[0] not in _GREETING_WORDS:
+        return False
+    rest = tokens[1:]
+    if len(rest) > 3:
+        return False
+    # «Привет, какие тарифы» — это вопрос, а не приветствие.
+    return not any(word in _GREETING_QUESTION_WORDS for word in rest)
 
 
 def _trim_fluff(reply: str) -> str:
