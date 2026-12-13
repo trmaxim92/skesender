@@ -274,6 +274,10 @@ def _excerpt(text: str, query: str, *, max_chars: int = _CHUNK_CHARS) -> str:
     return chunk
 
 
+# Strong match on a hand-written answer: send it verbatim, without the LLM.
+MANUAL_DIRECT_MIN_SCORE = 18
+
+
 def rank_examples(
     query: str, examples: list[AiLearningExample]
 ) -> list[tuple[int, AiLearningExample]]:
@@ -287,6 +291,39 @@ def rank_examples(
         ranked.append((score, ex))
     ranked.sort(key=lambda x: x[0], reverse=True)
     return ranked
+
+
+async def find_manual_answer(
+    session: AsyncSession,
+    *,
+    department_id: int | None,
+    query: str,
+    use_articles: bool = True,
+) -> str | None:
+    """Return a curated answer for a strong question match, else None."""
+    stmt = select(AiLearningExample).where(
+        AiLearningExample.status == AiLearningStatus.APPROVED.value,
+        AiLearningExample.source == "manual",
+    )
+    if use_articles and department_id is not None:
+        stmt = stmt.where(AiLearningExample.department_id == department_id)
+    examples = list(
+        (
+            await session.execute(
+                stmt.order_by(AiLearningExample.created_at.desc()).limit(400)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    ranked = rank_examples(query, examples)
+    if not ranked:
+        return None
+    score, best = ranked[0]
+    if score < MANUAL_DIRECT_MIN_SCORE:
+        return None
+    answer = (best.operator_answer or "").strip()
+    return answer or None
 
 
 async def retrieve_context(
@@ -389,7 +426,8 @@ async def retrieve_context(
         # Up to two style examples, even when articles already filled the limit.
         added_examples = 0
         for score, ex in ranked_ex:
-            if score < 4:
+            # Weak single-token hits («авто» → «Автокурьером») only add noise.
+            if score < 6:
                 continue
             chunks.append(
                 RagChunk(

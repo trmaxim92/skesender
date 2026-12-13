@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+import pytest
+
 from app.ai.pipeline import (
     PRIMARY_DEFAULT,
     REGISTRATION_LINK,
@@ -20,7 +22,13 @@ from app.ai.pipeline import (
     _parse_llm_json,
     _wants_self_registration,
 )
-from app.ai.rag import _score, is_no_orders_query, is_price_objection, rank_examples
+from app.ai.rag import (
+    _score,
+    find_manual_answer,
+    is_no_orders_query,
+    is_price_objection,
+    rank_examples,
+)
 
 _OBJECTION_TITLE = "Отработка возражения: «У вас высокая комиссия парка»"
 _OBJECTION_BODY = (
@@ -259,3 +267,58 @@ def test_manual_answer_without_topic_match_is_not_pulled() -> None:
     )
     ranked = rank_examples("вывести деньги на карту", [off_topic])
     assert ranked[0][0] == 0
+
+
+class _FakeResult:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def scalars(self):
+        return self
+
+    def all(self):
+        return self._rows
+
+
+class _FakeSession:
+    def __init__(self, rows):
+        self._rows = rows
+
+    async def execute(self, *_args, **_kwargs):
+        return _FakeResult(self._rows)
+
+
+@pytest.mark.asyncio
+async def test_manual_answer_sent_only_on_strong_match() -> None:
+    strong = _example(
+        "Смена, добавление авто",
+        "Для смены авто пришлите номер телефона и фото СТС нового авто.",
+        "manual",
+    )
+    weak = _example("Автокурьером", "О готовности профиля сообщу", "learned")
+
+    assert (
+        await find_manual_answer(
+            _FakeSession([weak]), department_id=None, query="Смена авто"
+        )
+        is None
+    )
+    answer = await find_manual_answer(
+        _FakeSession([strong]), department_id=None, query="Смена авто"
+    )
+    assert answer == "Для смены авто пришлите номер телефона и фото СТС нового авто."
+
+
+@pytest.mark.asyncio
+async def test_manual_answer_ignores_off_topic_entry() -> None:
+    off_topic = _example(
+        "Как вывести деньги на карту?",
+        "Откройте «Деньги» → «Баланс».",
+        "manual",
+    )
+    assert (
+        await find_manual_answer(
+            _FakeSession([off_topic]), department_id=None, query="Смена авто"
+        )
+        is None
+    )

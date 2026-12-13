@@ -16,6 +16,7 @@ from app.ai.gigachat import GigaChatError, chat_completion
 from app.ai.prompts import build_system_prompt, prompt_for_department_slug
 from app.ai.rag import (
     RagChunk,
+    find_manual_answer,
     is_no_orders_query,
     is_price_objection,
     is_tariff_query,
@@ -949,6 +950,20 @@ async def process_inbound_message(
                 f"по ссылке: {REGISTRATION_LINK}",
                 intent="faq",
                 confidence=95,
+            )
+
+    # Hand-written answer from «База ответов» with a strong match — send it as is,
+    # so the model cannot pull unrelated details from older dialog messages.
+    if not onboarding_mode:
+        manual_answer = await find_manual_answer(
+            session,
+            department_id=dialog.department_id,
+            query=inbound_text,
+            use_articles=runtime.use_kb_articles,
+        )
+        if manual_answer:
+            return await _send_direct(
+                _clean_reply(manual_answer), intent="faq", confidence=92
             )
 
     chunks = await retrieve_context(
