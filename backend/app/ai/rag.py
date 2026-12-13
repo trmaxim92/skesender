@@ -348,7 +348,7 @@ async def retrieve_context(
             if kept >= limit:
                 break
 
-    if department_id is not None and len(chunks) < limit:
+    if department_id is not None:
         examples = list(
             (
                 await session.execute(
@@ -358,7 +358,7 @@ async def retrieve_context(
                         AiLearningExample.status == AiLearningStatus.APPROVED.value,
                     )
                     .order_by(AiLearningExample.created_at.desc())
-                    .limit(40)
+                    .limit(60)
                 )
             )
             .scalars()
@@ -373,20 +373,21 @@ async def retrieve_context(
                 )
             )
         ranked_ex.sort(key=lambda x: x[0], reverse=True)
+        # Up to two style examples, even when articles already filled the limit.
+        added_examples = 0
         for score, ex in ranked_ex:
-            if score <= 0 and query.strip():
+            if score < 4:
                 continue
             chunks.append(
                 RagChunk(
                     kind="example",
                     ref_id=ex.id,
                     title="Пример ответа оператора",
-                    text=f"Клиент: {ex.user_question}\nОператор: {ex.operator_answer}"[
-                        :_CHUNK_CHARS
-                    ],
+                    text=f"Клиент: {ex.user_question}\nОператор: {ex.operator_answer}"[:700],
                 )
             )
-            if len(chunks) >= limit:
+            added_examples += 1
+            if added_examples >= 2:
                 break
 
     # No silent fallback to random recent articles — that caused off-topic answers.
