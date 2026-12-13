@@ -30,6 +30,7 @@ _EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
 _WS_RE = re.compile(r"\s+")
 
 # Answers that carry no knowledge (pure handoff / queue notices).
+_ANSWER_NAME_PREFIX_RE = re.compile(r"^[А-ЯЁ][а-яё\-]{2,20},\s*")
 _SKIP_ANSWER_MARKERS = (
     "передаю ваш диалог",
     "ожидайте ответа",
@@ -39,6 +40,13 @@ _SKIP_ANSWER_MARKERS = (
     "передаю оператору",
     "передал оператору",
     "уточню у менеджера",
+    # Outdated / опасные факты, которых нет в актуальной базе.
+    "лицензи",
+    "медсправк",
+    "свидетельство о прохождении обучения",
+    "транспортной инспекц",
+    "1,5%",
+    "1.5%",
 )
 # Questions that teach the bot nothing.
 _SKIP_QUESTIONS = {
@@ -66,10 +74,12 @@ MAX_ANSWER_CHARS = 1500
 
 
 def anonymize_text(text: str) -> str:
-    """Remove phones and e-mails so examples are safe to store and reuse."""
+    """Remove phones, e-mails and leading client names from stored examples."""
     value = _EMAIL_RE.sub("[email]", text or "")
     value = _PHONE_RE.sub("[телефон]", value)
-    return _WS_RE.sub(" ", value).strip()
+    value = _WS_RE.sub(" ", value).strip()
+    value = _ANSWER_NAME_PREFIX_RE.sub("", value)
+    return value
 
 
 def normalize_question(text: str) -> str:

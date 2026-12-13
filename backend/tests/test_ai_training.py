@@ -24,6 +24,10 @@ def test_anonymize_removes_phone_and_email() -> None:
     assert "[телефон]" in cleaned and "[email]" in cleaned
 
 
+def test_anonymize_strips_leading_client_name() -> None:
+    assert anonymize_text("Максим, откройте «Деньги»") == "откройте «Деньги»"
+
+
 def test_useful_pair_filters_handoffs_and_greetings() -> None:
     assert is_useful_pair("Как вывести деньги на карту?", "Откройте «Деньги» → «Баланс».") is True
     assert is_useful_pair("Привет", "Здравствуйте! Чем могу помочь?") is False
