@@ -1215,6 +1215,7 @@ class AiSuggestionOut(BaseModel):
     draft_text: str
     confidence: int = 0
     intent: str | None = None
+    category: str | None = None
     needs_human: bool = True
     sources_json: str = "[]"
     auto_sent_message_id: int | None = None

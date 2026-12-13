@@ -1116,6 +1116,8 @@ class AiSuggestion(Base):
     draft_text: Mapped[str] = mapped_column(Text, default="")
     confidence: Mapped[int] = mapped_column(Integer, default=0)  # 0–100
     intent: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # Категория обращения по ТЗ (car, no_orders, payouts…), NULL у старых записей.
+    category: Mapped[str | None] = mapped_column(String(32), nullable=True, index=True)
     needs_human: Mapped[bool] = mapped_column(Boolean, default=True)
     sources_json: Mapped[str] = mapped_column(Text, default="[]")
     raw_response_json: Mapped[str | None] = mapped_column(Text, nullable=True)

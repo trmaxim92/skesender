@@ -7,10 +7,12 @@ from types import SimpleNamespace
 import pytest
 
 from app.ai.pipeline import (
+    AI_CATEGORIES,
     PRIMARY_DEFAULT,
     REGISTRATION_LINK,
     _clean_reply,
     _detect_registration_status,
+    _guess_category,
     _intent_allows_auto,
     _is_dismissive,
     _is_onboarding_query,
@@ -19,7 +21,9 @@ from app.ai.pipeline import (
     _looks_like_person_name,
     _looks_like_personal_data,
     _mentions_registration,
+    _normalize_category,
     _parse_llm_json,
+    _unverified_claim_reason,
     _wants_self_registration,
 )
 from app.ai.rag import (
@@ -322,3 +326,27 @@ async def test_manual_answer_ignores_off_topic_entry() -> None:
         )
         is None
     )
+
+
+def test_guess_category_covers_driver_wording() -> None:
+    assert _guess_category("Стою час, заказы не приходят") == "no_orders"
+    assert _guess_category("Смена авто") == "car"
+    assert _guess_category("У вас дорого, комиссия высокая") == "commission"
+    assert _guess_category("Не пришли деньги на карту") == "payouts"
+    assert _guess_category("Просят разрешение перевозчика") == "carrier_permit"
+    assert _guess_category("Как подключиться к парку?") == "onboarding"
+    assert _guess_category("Спасибо") == "other"
+    assert _guess_category("Смена авто") in AI_CATEGORIES
+
+
+def test_normalize_category_accepts_russian_and_falls_back() -> None:
+    assert _normalize_category("car") == "car"
+    assert _normalize_category("самозанятость") == "self_employment"
+    assert _normalize_category("other", text="не приходят заказы") == "no_orders"
+
+
+def test_unverified_claim_and_promise_are_detected() -> None:
+    assert _unverified_claim_reason("Я проверил ваш профиль, всё в порядке.") == "claims_checked"
+    assert _unverified_claim_reason("Ваша выплата уже начислена.") == "claims_checked"
+    assert _unverified_claim_reason("Гарантируем, что заказы будут.") == "unsafe_promise"
+    assert _unverified_claim_reason("Проверьте раздел «Деньги» → «Баланс».") is None

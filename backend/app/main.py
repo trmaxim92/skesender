@@ -1039,6 +1039,7 @@ async def ensure_schema() -> None:
                     draft_text TEXT NOT NULL DEFAULT '',
                     confidence INTEGER NOT NULL DEFAULT 0,
                     intent VARCHAR(64),
+                    category VARCHAR(32),
                     needs_human BOOLEAN NOT NULL DEFAULT TRUE,
                     sources_json TEXT NOT NULL DEFAULT '[]',
                     raw_response_json TEXT,
@@ -1064,6 +1065,17 @@ async def ensure_schema() -> None:
             text(
                 "CREATE INDEX IF NOT EXISTS ix_ai_suggestions_dialog_status "
                 "ON ai_suggestions (dialog_id, status)"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE ai_suggestions ADD COLUMN IF NOT EXISTS category VARCHAR(32)"
+            )
+        )
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_ai_suggestions_category "
+                "ON ai_suggestions (category)"
             )
         )
         await conn.execute(

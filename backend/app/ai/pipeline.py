@@ -76,6 +76,154 @@ def _intent_allows_auto(intent: str, primary: set[str]) -> bool:
         return True
     return False
 
+
+# Категории обращений (ТЗ §4). Расширяемый список для журнала и аналитики.
+AI_CATEGORIES = (
+    "self_employment",
+    "car",
+    "no_orders",
+    "few_orders",
+    "order_price",
+    "commission",
+    "payouts",
+    "carrier_permit",
+    "yandex_pro",
+    "profile",
+    "onboarding",
+    "other",
+)
+
+# Порядок важен: сначала более узкие темы, «other» — последним.
+_CATEGORY_MARKERS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "no_orders",
+        (
+            "нет заказ",
+            "нету заказ",
+            "не приход",
+            "ничего не падает",
+            "ничего не приходит",
+            "не дают заказ",
+            "тишина",
+            "стою на месте",
+            "ни одного заказ",
+            "ни одного предложени",
+        ),
+    ),
+    (
+        "few_orders",
+        ("мало заказ", "меньше заказ", "мало поездок", "заказов стало меньше"),
+    ),
+    (
+        "carrier_permit",
+        ("разрешени", "перевозчик", "фгис", "осгоп", "осаго", "лиценз"),
+    ),
+    (
+        "self_employment",
+        ("самозанят", "нпд", "не хочу быть самозанят", "налог"),
+    ),
+    (
+        "car",
+        ("смена авто", "сменить авто", "заменить авто", "добавить авто", "машин", "стс", "транспорт"),
+    ),
+    (
+        "payouts",
+        ("выплат", "вывести", "вывод", "деньги", "баланс", "начислен", "задерж"),
+    ),
+    (
+        "order_price",
+        ("стоимость заказ", "стоимость поездк", "дешев", "цена поездк", "маленькая стоимость"),
+    ),
+    (
+        "commission",
+        ("комисс", "тариф", "дорого", "процент", "удержан"),
+    ),
+    (
+        "yandex_pro",
+        ("яндекс про", "приложени", "на лини", "диагностик", "не работает приложени"),
+    ),
+    (
+        "profile",
+        ("рейтинг", "блокиров", "огранич", "профил", "активити"),
+    ),
+    (
+        "onboarding",
+        ("регистрац", "зарегистр", "подключ", "документ", "оформ"),
+    ),
+)
+
+
+def _guess_category(text: str) -> str:
+    t = (text or "").lower()
+    if not t:
+        return "other"
+    for category, markers in _CATEGORY_MARKERS:
+        if any(marker in t for marker in markers):
+            return category
+    return "other"
+
+
+def _normalize_category(value: Any, *, text: str = "") -> str:
+    raw = str(value or "").strip().lower().replace("-", "_").replace(" ", "_")
+    if raw in AI_CATEGORIES:
+        if raw == "other" and text:
+            return _guess_category(text)
+        return raw
+    # Модель может вернуть категорию по-русски — распознаём по словам.
+    if raw:
+        guessed = _guess_category(raw)
+        if guessed != "other":
+            return guessed
+    return _guess_category(text)
+
+
+# Санкции: ИИ не должен заявлять о выполненных проверках и давать гарантии.
+_CLAIM_DONE_RE = re.compile(
+    r"(?i)(?:(?:^|[.!?]\s*)(?:я|мы)\s+(?:уже\s+)?(?:"
+    r"проверил|проверила|проверили|оформил|оформила|оформили|"
+    r"начислил|начислила|начислили|перевёл|перевела|перевели|"
+    r"добавил|добавила|добавили|разблокировал|разблокировали|одобрил|одобрила|одобрили)\b"
+    r"|ваш[аи]?\s+(?:выплата|заявка|документы)\s+(?:уже\s+)?(?:одобрен|начислен|проверен|оформлен))"
+)
+_UNSAFE_PROMISE_RE = re.compile(
+    r"(?i)(?:гарантируем|гарантирую|"
+    r"обязательно\s+(?:начислим|выплатим|вернём|подключим|разблокируем)|"
+    r"точно\s+(?:начислят|выплатят|вернут)|"
+    r"100\s*%\s*(?:одобрят|начислят|вернут))"
+)
+
+
+def _unverified_claim_reason(reply: str) -> str | None:
+    text = reply or ""
+    if _CLAIM_DONE_RE.search(text):
+        return "claims_checked"
+    if _UNSAFE_PROMISE_RE.search(text):
+        return "unsafe_promise"
+    return None
+
+
+def _escalation_payload(
+    *,
+    dialog_id: int,
+    message_id: int,
+    category: str,
+    summary: str,
+    reason: str,
+) -> dict[str, Any]:
+    """Что проверить менеджеру (ТЗ §11) — хранится вместе с предложением ИИ."""
+    text = (summary or "").strip()
+    return {
+        "dialog_id": dialog_id,
+        "message_id": message_id,
+        "category": category,
+        "summary": text[:300],
+        "collected": {
+            "phone": bool(_PHONE_RE.search(text)),
+            "personal_data": _looks_like_personal_data(text),
+        },
+        "reason": reason,
+    }
+
 # If the model admits it has no answer, never auto-send.
 _ESCALATE_MARKERS = (
     "нет в базе",
@@ -483,11 +631,15 @@ def _parse_llm_json(raw: str) -> dict[str, Any]:
         human_m = re.search(r'"needs_human"\s*:\s*(true|false)', text, re.IGNORECASE) or re.search(
             r"(?<![a-z_])needs_human\s*[:=]\s*(true|false)", text, re.IGNORECASE
         )
+        category_m = re.search(r'"category"\s*:\s*"([^"]+)"', text) or re.search(
+            r"(?<![a-z_])category\s*[:=]\s*\"?([a-z_]+)", text, re.IGNORECASE
+        )
         return {
             "reply": _clean_reply(reply)[:4000],
             "confidence": int(conf_m.group(1)) if conf_m else 40,
             "intent": intent_m.group(1).strip().lower() if intent_m else "other",
             "needs_human": human_m.group(1).lower() == "true" if human_m else True,
+            "category": category_m.group(1).strip().lower() if category_m else "other",
             "citations": [],
         }
     return {
@@ -727,6 +879,7 @@ async def process_inbound_message(
         intent: str,
         confidence: int,
         needs_human: bool = False,
+        category: str = "other",
     ) -> PipelineResult:
         """Send a deterministic reply (greeting, data acknowledgment) without LLM."""
         suggestion = AiSuggestion(
@@ -737,6 +890,7 @@ async def process_inbound_message(
             draft_text=reply,
             confidence=confidence,
             intent=intent,
+            category=category,
             needs_human=needs_human,
             sources_json="[]",
             raw_response_json=json.dumps(
@@ -744,7 +898,21 @@ async def process_inbound_message(
                     "reply": reply,
                     "confidence": confidence,
                     "intent": intent,
+                    "category": category,
                     "needs_human": needs_human,
+                    **(
+                        {
+                            "escalation": _escalation_payload(
+                                dialog_id=dialog_id,
+                                message_id=message_id,
+                                category=category,
+                                summary=inbound_text,
+                                reason="needs_human",
+                            )
+                        }
+                        if needs_human
+                        else {}
+                    ),
                 },
                 ensure_ascii=False,
             ),
@@ -808,6 +976,7 @@ async def process_inbound_message(
         reply: str,
         intent: str,
         pause_reason: str,
+        category: str = "other",
     ) -> PipelineResult:
         suggestion = AiSuggestion(
             dialog_id=dialog_id,
@@ -817,6 +986,7 @@ async def process_inbound_message(
             draft_text=reply,
             confidence=100,
             intent=intent,
+            category=category,
             needs_human=True,
             sources_json="[]",
             raw_response_json=json.dumps(
@@ -824,8 +994,16 @@ async def process_inbound_message(
                     "reply": reply,
                     "confidence": 100,
                     "intent": intent,
+                    "category": category,
                     "needs_human": True,
                     "citations": [],
+                    "escalation": _escalation_payload(
+                        dialog_id=dialog_id,
+                        message_id=message_id,
+                        category=category,
+                        summary=inbound_text,
+                        reason=pause_reason,
+                    ),
                 },
                 ensure_ascii=False,
             ),
@@ -871,6 +1049,7 @@ async def process_inbound_message(
             reply="Передаю ваш диалог менеджеру. Ожидайте ответа.",
             intent="operator",
             pause_reason="operator_command",
+            category=_guess_category(inbound_text),
         )
 
     # Price objection/negotiation is handled by the LLM with the KB
@@ -899,6 +1078,7 @@ async def process_inbound_message(
             "и мы оформим всё сами.",
             intent="faq",
             confidence=95,
+            category="onboarding",
         )
     if registration_context and (
         _looks_like_personal_data(inbound_text)
@@ -924,6 +1104,7 @@ async def process_inbound_message(
             intent="faq",
             confidence=95,
             needs_human=True,
+            category="onboarding",
         )
 
     # Onboarding: status is known / they want to join the park.
@@ -940,6 +1121,7 @@ async def process_inbound_message(
                 f"самостоятельно по ссылке: {REGISTRATION_LINK}",
                 intent="faq",
                 confidence=95,
+                category="onboarding",
             )
         if onboarding_mode:
             return await _send_direct(
@@ -950,6 +1132,7 @@ async def process_inbound_message(
                 f"по ссылке: {REGISTRATION_LINK}",
                 intent="faq",
                 confidence=95,
+                category="onboarding",
             )
 
     # Hand-written answer from «База ответов» with a strong match — send it as is,
@@ -963,7 +1146,10 @@ async def process_inbound_message(
         )
         if manual_answer:
             return await _send_direct(
-                _clean_reply(manual_answer), intent="faq", confidence=92
+                _clean_reply(manual_answer),
+                intent="faq",
+                confidence=92,
+                category=_guess_category(inbound_text),
             )
 
     chunks = await retrieve_context(
@@ -986,6 +1172,7 @@ async def process_inbound_message(
             intent="faq",
             confidence=95,
             needs_human=True,
+            category=_guess_category(inbound_text),
         )
 
     tariff_mode = is_tariff_query(inbound_text)
@@ -999,6 +1186,9 @@ async def process_inbound_message(
     else:
         # Comprehensive FAQ answers: facts + explanation + recommendation.
         reply_words = max(80, min(reply_words, 220))
+    # Несколько вопросов в одном сообщении — даём место ответить на каждый.
+    if inbound_text.count("?") >= 2:
+        reply_words = max(reply_words, 240)
     prompt = _build_prompt(
         profile=profile,
         dialog=dialog,
@@ -1030,6 +1220,7 @@ async def process_inbound_message(
         return None
     confidence = _normalize_confidence(parsed.get("confidence"))
     intent = str(parsed.get("intent") or "other").strip().lower()[:64]
+    category = _normalize_category(parsed.get("category"), text=inbound_text)
     needs_human = bool(parsed.get("needs_human", True))
     # The model sometimes answers with plain text instead of JSON. If the
     # answer is substantive and grounded in KB, treat it as a normal reply.
@@ -1039,12 +1230,20 @@ async def process_inbound_message(
         if intent in {"", "other"}:
             intent = "faq"
     # Sber-style RAG gate: no knowledge context → escalate, never auto.
+    escalate_reason = "needs_human"
     if not has_rag:
         needs_human = True
         confidence = min(confidence, 40)
+        escalate_reason = "no_rag"
     reply_l = reply.lower()
     if any(marker in reply_l for marker in _ESCALATE_MARKERS):
         needs_human = True
+    # Safety validator (ТЗ §10): no «я проверил», no guarantees.
+    safety_reason = _unverified_claim_reason(reply)
+    if safety_reason:
+        needs_human = True
+        confidence = min(confidence, 60)
+        escalate_reason = safety_reason
 
     last_ai_text = ""
     for msg in reversed(history):
@@ -1073,6 +1272,16 @@ async def process_inbound_message(
 
     sources = [c.as_source() for c in chunks]
 
+    raw_payload: dict[str, Any] = {"raw": raw[:6000], "category": category}
+    if needs_human:
+        raw_payload["escalation"] = _escalation_payload(
+            dialog_id=dialog_id,
+            message_id=message_id,
+            category=category,
+            summary=inbound_text,
+            reason=escalate_reason,
+        )
+
     suggestion = AiSuggestion(
         dialog_id=dialog_id,
         message_id=message_id,
@@ -1081,9 +1290,10 @@ async def process_inbound_message(
         draft_text=reply[:4000],
         confidence=confidence,
         intent=intent,
+        category=category,
         needs_human=needs_human,
         sources_json=json.dumps(sources, ensure_ascii=False),
-        raw_response_json=raw[:8000],
+        raw_response_json=json.dumps(raw_payload, ensure_ascii=False)[:8000],
     )
     session.add(suggestion)
     await session.flush()
