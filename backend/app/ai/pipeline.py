@@ -212,6 +212,33 @@ def _wants_self_registration(text: str) -> bool:
     )
 
 
+_DISMISSIVE_MARKERS = (
+    "отвали",
+    "отстань",
+    "отвяжись",
+    "заткнись",
+    "иди на",
+    "пошёл",
+    "пошел",
+    "надоел",
+    "достал",
+    "не пиши",
+    "хватит",
+    "уйди",
+)
+
+
+def _is_dismissive(text: str) -> bool:
+    """Short «отвали / надоел» — close politely instead of arguing."""
+    t = (text or "").strip().lower()
+    if not t:
+        return False
+    words = re.findall(r"[\wа-яё\-]+", t)
+    if len(words) > 4:
+        return False
+    return any(marker in t for marker in _DISMISSIVE_MARKERS)
+
+
 _ONBOARDING_MARKERS = (
     "хочу работать",
     "хочу подключ",
@@ -765,6 +792,16 @@ async def process_inbound_message(
             confidence=95,
         )
 
+    # Client is annoyed / asks to stop — close politely and flag to the manager.
+    if _is_dismissive(inbound_text):
+        return await _send_direct(
+            "Хорошо, не буду отвлекать. Если понадобится помощь — напишите здесь: "
+            "помогу с заказами, выплатами или подключением.",
+            intent="faq",
+            confidence=95,
+            needs_human=True,
+        )
+
     async def _handoff_reply(
         *,
         reply: str,
@@ -925,6 +962,16 @@ async def process_inbound_message(
         limit=6 if onboarding_mode else (5 if is_tariff_query(inbound_text) else 4),
     )
     has_rag = bool(chunks)
+
+    # No KB match: never invent an answer, but do not leave the client in silence.
+    if not has_rag and "?" in inbound_text:
+        return await _send_direct(
+            "Сейчас уточню у менеджера и вернусь с ответом в этом чате.",
+            intent="faq",
+            confidence=95,
+            needs_human=True,
+        )
+
     tariff_mode = is_tariff_query(inbound_text)
     reply_words = int(runtime.max_reply_words or 150)
     # Listing tariffs from KB may need a bit more room — still no hard-coded facts.

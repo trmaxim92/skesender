@@ -8,6 +8,7 @@ from app.ai.pipeline import (
     _clean_reply,
     _detect_registration_status,
     _intent_allows_auto,
+    _is_dismissive,
     _is_onboarding_query,
     _is_photo_only,
     _is_simple_greeting,
@@ -219,3 +220,10 @@ def test_reply_is_plain_text_without_markdown() -> None:
 def test_reply_is_capped_for_messengers() -> None:
     cleaned = _clean_reply("а" * 1200)
     assert len(cleaned) <= 950
+
+
+def test_dismissive_messages_are_detected() -> None:
+    assert _is_dismissive("Отвали") is True
+    assert _is_dismissive("Хватит писать") is True
+    assert _is_dismissive("Нет заказов сука") is False
+    assert _is_dismissive("Почему не приходят заказы?") is False
