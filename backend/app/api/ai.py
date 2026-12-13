@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.gigachat import clear_token_cache, ping as gigachat_ping
@@ -23,6 +23,7 @@ from app.models import (
     AiSuggestion,
     AiSuggestionStatus,
     ChatMessage,
+    Department,
     Dialog,
     MessageDirection,
     User,
@@ -36,6 +37,9 @@ from app.rbac import (
     user_can,
 )
 from app.schemas import (
+    AiAnswerCreateRequest,
+    AiAnswerUpdateRequest,
+    AiAnswersListOut,
     AiGlobalSettingsOut,
     AiGlobalSettingsUpdateRequest,
     AiLearningExampleOut,
@@ -49,6 +53,9 @@ from app.schemas import (
 )
 
 router = APIRouter(prefix="/ai", tags=["ai"])
+
+# Источник примера в ai_learning_examples: из переписки или вручную.
+MANUAL_ANSWER_SOURCE = "manual"
 
 
 def _require_settings_write(user: User) -> None:
@@ -338,6 +345,114 @@ async def review_learning(
     await db.commit()
     await db.refresh(row)
     return AiLearningExampleOut.model_validate(row)
+
+
+@router.get("/departments/{department_id}/answers", response_model=AiAnswersListOut)
+async def list_answers(
+    department_id: int,
+    q: str | None = None,
+    limit: int = 200,
+    offset: int = 0,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(require_permission(SECTION_SETTINGS)),
+) -> AiAnswersListOut:
+    """Ручная база ответов: вопрос водителя → готовый ответ ИИ."""
+    limit = max(1, min(limit, 500))
+    offset = max(0, offset)
+    stmt = select(AiLearningExample).where(
+        AiLearningExample.department_id == department_id,
+        AiLearningExample.source == MANUAL_ANSWER_SOURCE,
+    )
+    needle = (q or "").strip()
+    if needle:
+        pattern = f"%{needle}%"
+        stmt = stmt.where(
+            or_(
+                AiLearningExample.user_question.ilike(pattern),
+                AiLearningExample.operator_answer.ilike(pattern),
+            )
+        )
+    total = int(
+        await db.scalar(select(func.count()).select_from(stmt.subquery())) or 0
+    )
+    rows = list(
+        (
+            await db.execute(
+                stmt.order_by(AiLearningExample.id.desc()).limit(limit).offset(offset)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return AiAnswersListOut(
+        total=total, items=[AiLearningExampleOut.model_validate(r) for r in rows]
+    )
+
+
+@router.post(
+    "/departments/{department_id}/answers",
+    response_model=AiLearningExampleOut,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_answer(
+    department_id: int,
+    body: AiAnswerCreateRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> AiLearningExampleOut:
+    _require_settings_write(user)
+    if await db.get(Department, department_id) is None:
+        raise HTTPException(status_code=404, detail="Department not found")
+    row = AiLearningExample(
+        department_id=department_id,
+        user_question=body.question.strip(),
+        operator_answer=body.answer.strip(),
+        source=MANUAL_ANSWER_SOURCE,
+        quality="accepted",
+        status=AiLearningStatus.APPROVED.value,
+        reviewed_at=utcnow(),
+        reviewed_by_id=user.id,
+    )
+    db.add(row)
+    await db.commit()
+    await db.refresh(row)
+    return AiLearningExampleOut.model_validate(row)
+
+
+@router.put("/answers/{answer_id}", response_model=AiLearningExampleOut)
+async def update_answer(
+    answer_id: int,
+    body: AiAnswerUpdateRequest,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> AiLearningExampleOut:
+    _require_settings_write(user)
+    row = await db.get(AiLearningExample, answer_id)
+    if row is None or row.source != MANUAL_ANSWER_SOURCE:
+        raise HTTPException(status_code=404, detail="Answer not found")
+    if body.question is not None:
+        row.user_question = body.question.strip()
+    if body.answer is not None:
+        row.operator_answer = body.answer.strip()
+    row.reviewed_at = utcnow()
+    row.reviewed_by_id = user.id
+    await db.commit()
+    await db.refresh(row)
+    return AiLearningExampleOut.model_validate(row)
+
+
+@router.delete("/answers/{answer_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_answer(
+    answer_id: int,
+    db: AsyncSession = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> None:
+    _require_settings_write(user)
+    row = await db.get(AiLearningExample, answer_id)
+    if row is None or row.source != MANUAL_ANSWER_SOURCE:
+        raise HTTPException(status_code=404, detail="Answer not found")
+    await db.delete(row)
+    await db.commit()
 
 
 @router.get("/departments/{department_id}/metrics", response_model=AiMetricsOut)

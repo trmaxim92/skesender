@@ -1235,6 +1235,7 @@ class AiLearningExampleOut(BaseModel):
     suggestion_id: int | None = None
     user_question: str
     operator_answer: str
+    source: str = "learned"
     quality: str
     status: str
     created_at: datetime
@@ -1245,6 +1246,21 @@ class AiLearningExampleOut(BaseModel):
 
 class AiLearningReviewRequest(BaseModel):
     status: str = Field(description="approved | rejected")
+
+
+class AiAnswerCreateRequest(BaseModel):
+    question: str = Field(min_length=3, max_length=2000)
+    answer: str = Field(min_length=5, max_length=4000)
+
+
+class AiAnswerUpdateRequest(BaseModel):
+    question: str | None = Field(default=None, min_length=3, max_length=2000)
+    answer: str | None = Field(default=None, min_length=5, max_length=4000)
+
+
+class AiAnswersListOut(BaseModel):
+    total: int
+    items: list[AiLearningExampleOut]
 
 
 class AiStatusOut(BaseModel):

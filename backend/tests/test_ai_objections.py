@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 from app.ai.pipeline import (
     PRIMARY_DEFAULT,
     REGISTRATION_LINK,
@@ -18,7 +20,7 @@ from app.ai.pipeline import (
     _parse_llm_json,
     _wants_self_registration,
 )
-from app.ai.rag import _score, is_no_orders_query, is_price_objection
+from app.ai.rag import _score, is_no_orders_query, is_price_objection, rank_examples
 
 _OBJECTION_TITLE = "Отработка возражения: «У вас высокая комиссия парка»"
 _OBJECTION_BODY = (
@@ -227,3 +229,33 @@ def test_dismissive_messages_are_detected() -> None:
     assert _is_dismissive("Хватит писать") is True
     assert _is_dismissive("Нет заказов сука") is False
     assert _is_dismissive("Почему не приходят заказы?") is False
+
+
+def _example(question: str, answer: str, source: str = "learned"):
+    return SimpleNamespace(
+        user_question=question, operator_answer=answer, source=source
+    )
+
+
+def test_manual_answer_ranks_above_learned() -> None:
+    learned = _example(
+        "Как вывести деньги на карту?",
+        "Откройте раздел «Деньги» и выведите на карту.",
+    )
+    manual = _example(
+        "Как вывести деньги на карту?",
+        "В Яндекс Про откройте «Деньги» → «Баланс» и нажмите «Вывести на карту».",
+        "manual",
+    )
+    ranked = rank_examples("как вывести деньги на карту", [learned, manual])
+    assert ranked[0][1] is manual
+
+
+def test_manual_answer_without_topic_match_is_not_pulled() -> None:
+    off_topic = _example(
+        "Как поменять масло в машине?",
+        "Замените масло по регламенту и проверьте фильтр.",
+        "manual",
+    )
+    ranked = rank_examples("вывести деньги на карту", [off_topic])
+    assert ranked[0][0] == 0

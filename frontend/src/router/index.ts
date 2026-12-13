@@ -138,6 +138,12 @@ const router = createRouter({
           meta: { permission: 'section.settings' },
         },
         {
+          path: 'settings/ai-answers',
+          name: 'settings-ai-answers',
+          component: () => import('@/views/settings/AiAnswersView.vue'),
+          meta: { permission: 'section.settings' },
+        },
+        {
           path: 'settings/presence-statuses',
           name: 'presence-statuses',
           component: () => import('@/views/settings/PresenceStatusesView.vue'),

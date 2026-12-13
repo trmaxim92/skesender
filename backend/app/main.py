@@ -1076,6 +1076,7 @@ async def ensure_schema() -> None:
                     suggestion_id INTEGER REFERENCES ai_suggestions(id) ON DELETE SET NULL,
                     user_question TEXT NOT NULL DEFAULT '',
                     operator_answer TEXT NOT NULL DEFAULT '',
+                    source VARCHAR(16) NOT NULL DEFAULT 'learned',
                     quality VARCHAR(16) NOT NULL DEFAULT 'accepted',
                     status VARCHAR(16) NOT NULL DEFAULT 'pending_review',
                     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
@@ -1095,6 +1096,18 @@ async def ensure_schema() -> None:
             text(
                 "CREATE INDEX IF NOT EXISTS ix_ai_learning_examples_status "
                 "ON ai_learning_examples (status)"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE ai_learning_examples ADD COLUMN IF NOT EXISTS "
+                "source VARCHAR(16) NOT NULL DEFAULT 'learned'"
+            )
+        )
+        await conn.execute(
+            text(
+                "CREATE INDEX IF NOT EXISTS ix_ai_learning_examples_source "
+                "ON ai_learning_examples (source)"
             )
         )
 

@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 from html import unescape
 
-from sqlalchemy import or_, select
+from sqlalchemy import case, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import (
@@ -274,6 +274,21 @@ def _excerpt(text: str, query: str, *, max_chars: int = _CHUNK_CHARS) -> str:
     return chunk
 
 
+def rank_examples(
+    query: str, examples: list[AiLearningExample]
+) -> list[tuple[int, AiLearningExample]]:
+    """Score examples; hand-written answers from «База ответов» win over learned."""
+    ranked: list[tuple[int, AiLearningExample]] = []
+    for ex in examples:
+        score = _score(query, ex.user_question or "", ex.operator_answer or "")
+        if score > 0 and ex.source == "manual":
+            # Проверенный вручную ответ важнее выученного из переписки.
+            score += 6
+        ranked.append((score, ex))
+    ranked.sort(key=lambda x: x[0], reverse=True)
+    return ranked
+
+
 async def retrieve_context(
     session: AsyncSession,
     *,
@@ -360,21 +375,17 @@ async def retrieve_context(
         examples = list(
             (
                 await session.execute(
-                    examples_stmt.order_by(AiLearningExample.created_at.desc()).limit(60)
+                    examples_stmt.order_by(
+                        # Ручные ответы из «Базы ответов» — первыми и без отсечения.
+                        case((AiLearningExample.source == "manual", 0), else_=1),
+                        AiLearningExample.created_at.desc(),
+                    ).limit(400)
                 )
             )
             .scalars()
             .all()
         )
-        ranked_ex: list[tuple[int, AiLearningExample]] = []
-        for ex in examples:
-            ranked_ex.append(
-                (
-                    _score(query, ex.user_question or "", ex.operator_answer or ""),
-                    ex,
-                )
-            )
-        ranked_ex.sort(key=lambda x: x[0], reverse=True)
+        ranked_ex = rank_examples(query, examples)
         # Up to two style examples, even when articles already filled the limit.
         added_examples = 0
         for score, ex in ranked_ex:

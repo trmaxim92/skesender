@@ -1147,6 +1147,8 @@ class AiLearningExample(Base):
     )
     user_question: Mapped[str] = mapped_column(Text, default="")
     operator_answer: Mapped[str] = mapped_column(Text, default="")
+    # learned — из переписки операторов; manual — вручную в «Базе ответов».
+    source: Mapped[str] = mapped_column(String(16), default="learned", index=True)
     quality: Mapped[str] = mapped_column(String(16), default="accepted")  # accepted|edited
     status: Mapped[str] = mapped_column(
         String(16), default=AiLearningStatus.PENDING_REVIEW.value, index=True

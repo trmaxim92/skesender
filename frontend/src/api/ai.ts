@@ -35,10 +35,16 @@ export type ApiAiLearning = {
   suggestion_id: number | null
   user_question: string
   operator_answer: string
+  source: string
   quality: string
   status: string
   created_at: string
   reviewed_at: string | null
+}
+
+export type ApiAiAnswersList = {
+  total: number
+  items: ApiAiLearning[]
 }
 
 export type ApiAiMetrics = {
@@ -163,4 +169,36 @@ export async function reviewLearningExample(
 
 export async function fetchAiMetrics(departmentId: number) {
   return api<ApiAiMetrics>(`/api/ai/departments/${departmentId}/metrics`)
+}
+
+export async function listAiAnswers(departmentId: number, q = '') {
+  const params = new URLSearchParams({ limit: '500' })
+  if (q.trim()) params.set('q', q.trim())
+  return api<ApiAiAnswersList>(
+    `/api/ai/departments/${departmentId}/answers?${params.toString()}`,
+  )
+}
+
+export async function createAiAnswer(
+  departmentId: number,
+  payload: { question: string; answer: string },
+) {
+  return api<ApiAiLearning>(`/api/ai/departments/${departmentId}/answers`, {
+    method: 'POST',
+    json: payload,
+  })
+}
+
+export async function updateAiAnswer(
+  answerId: number,
+  payload: { question?: string; answer?: string },
+) {
+  return api<ApiAiLearning>(`/api/ai/answers/${answerId}`, {
+    method: 'PUT',
+    json: payload,
+  })
+}
+
+export async function deleteAiAnswer(answerId: number) {
+  return api<void>(`/api/ai/answers/${answerId}`, { method: 'DELETE' })
 }
