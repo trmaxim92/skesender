@@ -114,6 +114,7 @@ async def put_global_settings(
         repetition_penalty=body.repetition_penalty,
         max_reply_words=body.max_reply_words,
         require_rag_for_auto=body.require_rag_for_auto,
+        use_kb_articles=body.use_kb_articles,
     )
     await db.commit()
     await db.refresh(row)

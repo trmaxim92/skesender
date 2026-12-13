@@ -42,6 +42,7 @@ class AiRuntimeConfig:
     repetition_penalty: float
     max_reply_words: int
     require_rag_for_auto: bool
+    use_kb_articles: bool
 
     @property
     def configured(self) -> bool:
@@ -78,6 +79,7 @@ def _row_to_runtime(row: AiGlobalSettings) -> AiRuntimeConfig:
         repetition_penalty=_as_float(getattr(row, "repetition_penalty", None), 1.0),
         max_reply_words=max(20, min(_as_int(getattr(row, "max_reply_words", None), 150), 300)),
         require_rag_for_auto=bool(getattr(row, "require_rag_for_auto", True)),
+        use_kb_articles=bool(getattr(row, "use_kb_articles", True)),
     )
 
 
@@ -117,6 +119,7 @@ def settings_public_dict(row: AiGlobalSettings) -> dict:
         "repetition_penalty": _as_float(getattr(row, "repetition_penalty", None), 1.0),
         "max_reply_words": _as_int(getattr(row, "max_reply_words", None), 150),
         "require_rag_for_auto": bool(getattr(row, "require_rag_for_auto", True)),
+        "use_kb_articles": bool(getattr(row, "use_kb_articles", True)),
         "updated_at": row.updated_at,
     }
 
@@ -138,6 +141,7 @@ async def update_settings(
     repetition_penalty: float | None = None,
     max_reply_words: int | None = None,
     require_rag_for_auto: bool | None = None,
+    use_kb_articles: bool | None = None,
 ) -> AiGlobalSettings:
     row = await get_or_create_settings(session)
     if enabled is not None:
@@ -168,6 +172,8 @@ async def update_settings(
         row.max_reply_words = max(20, min(int(max_reply_words), 300))
     if require_rag_for_auto is not None:
         row.require_rag_for_auto = require_rag_for_auto
+    if use_kb_articles is not None:
+        row.use_kb_articles = use_kb_articles
     row.updated_at = utcnow()
     await session.flush()
     return row

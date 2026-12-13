@@ -1267,6 +1267,7 @@ class AiGlobalSettingsOut(BaseModel):
     repetition_penalty: float = 1.0
     max_reply_words: int = 150
     require_rag_for_auto: bool = True
+    use_kb_articles: bool = True
     updated_at: datetime | None = None
 
 
@@ -1288,6 +1289,7 @@ class AiGlobalSettingsUpdateRequest(BaseModel):
     repetition_penalty: float | None = Field(default=None, ge=0.1, le=2)
     max_reply_words: int | None = Field(default=None, ge=20, le=300)
     require_rag_for_auto: bool | None = None
+    use_kb_articles: bool | None = None
 
 
 class AiMetricsOut(BaseModel):

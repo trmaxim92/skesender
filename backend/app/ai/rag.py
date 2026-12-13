@@ -280,8 +280,9 @@ async def retrieve_context(
     department_id: int | None,
     query: str,
     limit: int = 6,
+    use_articles: bool = True,
 ) -> list[RagChunk]:
-    """Top-k published KB articles (dept + global) and approved learning examples."""
+    """Top-k published KB articles (optional) and approved operator examples."""
     chunks: list[RagChunk] = []
 
     folder_stmt = select(KnowledgeFolder.id)
@@ -296,7 +297,7 @@ async def retrieve_context(
         folder_stmt = folder_stmt.where(KnowledgeFolder.department_id.is_(None))
     folder_ids = list((await session.execute(folder_stmt)).scalars().all())
 
-    if folder_ids:
+    if use_articles and folder_ids:
         articles = list(
             (
                 await session.execute(
@@ -348,17 +349,18 @@ async def retrieve_context(
             if kept >= limit:
                 break
 
-    if department_id is not None:
+    if department_id is not None or not use_articles:
+        examples_stmt = select(AiLearningExample).where(
+            AiLearningExample.status == AiLearningStatus.APPROVED.value,
+        )
+        if use_articles and department_id is not None:
+            examples_stmt = examples_stmt.where(
+                AiLearningExample.department_id == department_id
+            )
         examples = list(
             (
                 await session.execute(
-                    select(AiLearningExample)
-                    .where(
-                        AiLearningExample.department_id == department_id,
-                        AiLearningExample.status == AiLearningStatus.APPROVED.value,
-                    )
-                    .order_by(AiLearningExample.created_at.desc())
-                    .limit(60)
+                    examples_stmt.order_by(AiLearningExample.created_at.desc()).limit(60)
                 )
             )
             .scalars()

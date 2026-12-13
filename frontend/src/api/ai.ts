@@ -73,6 +73,7 @@ export type ApiAiGlobalSettings = {
   repetition_penalty: number
   max_reply_words: number
   require_rag_for_auto: boolean
+  use_kb_articles: boolean
   updated_at: string | null
 }
 
@@ -99,6 +100,7 @@ export async function saveAiGlobalSettings(payload: {
   repetition_penalty?: number
   max_reply_words?: number
   require_rag_for_auto?: boolean
+  use_kb_articles?: boolean
 }) {
   return api<ApiAiGlobalSettings>('/api/ai/settings', {
     method: 'PUT',

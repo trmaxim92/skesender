@@ -960,6 +960,7 @@ async def process_inbound_message(
             else inbound_text
         ),
         limit=6 if onboarding_mode else (5 if is_tariff_query(inbound_text) else 4),
+        use_articles=runtime.use_kb_articles,
     )
     has_rag = bool(chunks)
 

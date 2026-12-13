@@ -127,6 +127,7 @@ async function saveGlobal() {
       repetition_penalty: globalSettings.value.repetition_penalty,
       max_reply_words: globalSettings.value.max_reply_words,
       require_rag_for_auto: globalSettings.value.require_rag_for_auto,
+      use_kb_articles: globalSettings.value.use_kb_articles,
     }
     if (clientSecret.value.trim()) {
       payload.client_secret = clientSecret.value.trim()
@@ -416,6 +417,15 @@ async function review(id: number, st: 'approved' | 'rejected') {
               :disabled="!canWrite"
             />
             Автоответ только при наличии RAG
+          </label>
+          <label class="mt-3 flex items-center gap-2 text-sm">
+            <input
+              v-model="globalSettings.use_kb_articles"
+              type="checkbox"
+              class="size-4 rounded border-line"
+              :disabled="!canWrite"
+            />
+            Использовать статьи базы знаний (выкл. — только ответы операторов)
           </label>
         </div>
 

@@ -960,6 +960,7 @@ async def ensure_schema() -> None:
                     repetition_penalty VARCHAR(16) NOT NULL DEFAULT '1.0',
                     max_reply_words INTEGER NOT NULL DEFAULT 150,
                     require_rag_for_auto BOOLEAN NOT NULL DEFAULT TRUE,
+                    use_kb_articles BOOLEAN NOT NULL DEFAULT TRUE,
                     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                 )
                 """
@@ -992,6 +993,12 @@ async def ensure_schema() -> None:
         await conn.execute(
             text(
                 "ALTER TABLE ai_global_settings ADD COLUMN IF NOT EXISTS require_rag_for_auto "
+                "BOOLEAN NOT NULL DEFAULT TRUE"
+            )
+        )
+        await conn.execute(
+            text(
+                "ALTER TABLE ai_global_settings ADD COLUMN IF NOT EXISTS use_kb_articles "
                 "BOOLEAN NOT NULL DEFAULT TRUE"
             )
         )

@@ -1064,6 +1064,7 @@ class AiGlobalSettings(Base):
     repetition_penalty: Mapped[str] = mapped_column(String(16), default="1.0")
     max_reply_words: Mapped[int] = mapped_column(Integer, default=150)
     require_rag_for_auto: Mapped[bool] = mapped_column(Boolean, default=True)
+    use_kb_articles: Mapped[bool] = mapped_column(Boolean, default=True)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
