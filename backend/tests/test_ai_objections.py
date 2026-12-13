@@ -205,3 +205,17 @@ def test_status_answer_is_detected() -> None:
     assert _detect_registration_status("У меня ИП") == "ip"
     assert _detect_registration_status("Можно работать без самозанятости?") is None
     assert _detect_registration_status("Чем отличается самозанятый от ИП?") is None
+
+
+def test_reply_is_plain_text_without_markdown() -> None:
+    text = "**Важно**\n\n## Шаги\n\n1. Откройте `Деньги`\n2. Нажмите «Баланс»"
+    cleaned = _clean_reply(text)
+    assert "**" not in cleaned
+    assert "##" not in cleaned
+    assert "`" not in cleaned
+    assert "Важно" in cleaned and "Деньги" in cleaned
+
+
+def test_reply_is_capped_for_messengers() -> None:
+    cleaned = _clean_reply("а" * 1200)
+    assert len(cleaned) <= 950

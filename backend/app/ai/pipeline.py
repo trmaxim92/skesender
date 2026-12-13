@@ -315,41 +315,68 @@ _INTERNAL_REF_MARKERS = (
     "источник",
 )
 _SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+")
+_MAX_CHAT_CHARS = 950
 
 
 def _strip_internal_refs(text: str) -> str:
-    """Remove KB citations/source notes and duplicate sentences from the reply."""
-    parts = _SENTENCE_SPLIT_RE.split(text or "")
-    kept: list[str] = []
+    """Remove KB citations/source notes and duplicate sentences, keeping paragraphs."""
+    kept_lines: list[str] = []
     seen: set[str] = set()
-    for part in parts:
-        sentence = part.strip()
-        if not sentence:
+    for line in (text or "").split("\n"):
+        if not line.strip():
+            if kept_lines and kept_lines[-1] != "":
+                kept_lines.append("")
             continue
-        low = sentence.lower()
-        if any(marker in low for marker in _INTERNAL_REF_MARKERS):
-            continue
-        if low in seen:
-            continue
-        seen.add(low)
-        kept.append(sentence)
-    return " ".join(kept).strip()
+        parts = _SENTENCE_SPLIT_RE.split(line)
+        kept: list[str] = []
+        for part in parts:
+            sentence = part.strip()
+            if not sentence:
+                continue
+            low = sentence.lower()
+            if any(marker in low for marker in _INTERNAL_REF_MARKERS):
+                continue
+            if low in seen:
+                continue
+            seen.add(low)
+            kept.append(sentence)
+        if kept:
+            kept_lines.append(" ".join(kept))
+    result = "\n".join(kept_lines)
+    return re.sub(r"\n{3,}", "\n\n", result).strip()
+
+
+def _sanitize_chat_text(text: str) -> str:
+    """Plain-text formatting for messengers: no Markdown, readable paragraphs, length cap."""
+    s = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    s = re.sub(r"(?m)^\s{0,3}#{1,6}\s+", "", s)
+    s = re.sub(r"\*\*(.+?)\*\*", r"\1", s, flags=re.DOTALL)
+    s = re.sub(r"__(.+?)__", r"\1", s, flags=re.DOTALL)
+    s = s.replace("**", "").replace("__", "")
+    s = re.sub(r"`([^`]+)`", r"\1", s).replace("`", "")
+    s = re.sub(r"[ \t]+\n", "\n", s)
+    s = re.sub(r"\n{3,}", "\n\n", s).strip()
+    if len(s) > _MAX_CHAT_CHARS:
+        s = s[: _MAX_CHAT_CHARS - 1].rstrip() + "…"
+    return s
 
 
 def _clean_reply(reply: str) -> str:
-    """Drop service fields and internal references from the client-facing text."""
+    """Drop service fields, internal references and Markdown from the client text."""
     text = (reply or "").strip()
     for _ in range(3):
         stripped = _SERVICE_TAIL_RE.sub("", text).strip()
         if stripped == text:
             break
         text = stripped
-    return _strip_internal_refs(text)
+    return _sanitize_chat_text(_strip_internal_refs(text))
 
 
 def _trim_fluff(reply: str) -> str:
     cleaned = _FLUFF_SENTENCE_RE.sub(" ", reply or "")
-    cleaned = re.sub(r"\s{2,}", " ", cleaned).strip()
+    cleaned = re.sub(r"[ \t]{2,}", " ", cleaned)
+    cleaned = re.sub(r" *\n *", "\n", cleaned)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
     return cleaned or (reply or "").strip()
 
 
